@@ -54,6 +54,16 @@ These are account-level product quotas shown on TomTom's pricing page; they are 
 4. Audit remaining TomTom endpoints and migrate only those with supported Orbis equivalents and acceptable free-tier quotas.
 5. Build all supported variants, run unit tests, and verify offline Valhalla navigation and the unchanged Mapbox renderer.
 
+## Progress status (2026-12-05)
+
+- Online route planning and the Orbis Routing v3 response parser are implemented. Route-parser regression tests are present.
+- Rerouting is **not yet field-tested**. Keep it marked pending; do not treat it as a confirmed defect or as verified.
+- Search migration is the next implementation area. The current app still calls legacy Search API endpoints for type-ahead/full-text search, nearby POIs, chain lookup, charging availability, and reverse-geocoded speed limits.
+- TomTom Places Search API v3 uses the session-aware Suggest → Discover → Details flow. Suggest and Discover are POST requests with JSON bodies and required `TomTom-Api-Key`, `TomTom-Api-Version: 3`, and `Attributes` headers. The response schema uses GeoJSON coordinates ([longitude, latitude]) and fields such as `title`, `subtitles`, `position`, and `distanceInMeters`; it is not compatible with the existing legacy `poi` / `address` parser without an adapter.
+- Places Search API v3 does **not** support along-route search. The user has confirmed that along-route search is not required, so it should be removed from the migration target rather than preserved solely for that feature.
+- The current Orbis Reverse Geocoding v2 contract does not expose the legacy `returnSpeedLimit` parameter. Speed-limit lookup therefore needs a separate supported data source or an explicit feature decision; do not silently assume this endpoint is equivalent.
+- Charging availability and charger-specific connector/power metadata need a separate compatibility audit before changing their provider. Do not replace these with a generic nearby-place result if it would silently remove existing EV functionality.
+
 ## Important limitations
 
 - Orbis Routing v3's request/response contract differs materially from the legacy Routing API. Guidance and supported route options must be verified against the current v3 schema.
