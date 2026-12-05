@@ -3845,8 +3845,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private fun pushJams(progress: Double = curProgress) {
         // (walking or cycling chosen on the route choice: the driving traffic stays off the map)
         if (tripMode != "drive") return
+        if (simMode != 0 && !previewing) { if (jamSig != 0) { jamSig = 0; map.showJams(emptyList()) }; return }
         val r = route
-        if (r == null || simMode != 0 && !previewing) { if (jamSig != 0) { jamSig = 0; map.showJams(emptyList()) }; return }
         val out = ArrayList<MapBinding.JamPin>()
         fun add(rt: Route, from: Double, dim: Boolean) {
             for (dseg in rt.delays) {
@@ -3859,8 +3859,18 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 out += MapBinding.JamPin(p, Math.round(dseg.secs / 60.0).toInt().coerceAtLeast(1), all > 0 && heavy * 2 >= all, dim)
             }
         }
-        add(r, if (previewing) 0.0 else progress, false)
-        if (previewing) routes.forEachIndexed { i, rt -> if (i != active) add(rt, 0.0, true) }
+        if (r != null) {
+            add(r, if (previewing) 0.0 else progress, false)
+            if (previewing) routes.forEachIndexed { i, rt -> if (i != active) add(rt, 0.0, true) }
+        }
+        // Nearby Orbis incidents also carry a delay. Show a compact delay label even when there is no active route.
+        // Avoid a second label where the route's own traffic section already represents the same queue.
+        for (inc in nearIncidents) {
+            if (!inc.cat.equals("jam", true) || inc.delaySec < 60 || inc.pts.isEmpty()) continue
+            val p = inc.pts.first()
+            if (out.any { Geo.dist(it.pos, p) < 80.0 }) continue
+            out += MapBinding.JamPin(p, (inc.delaySec / 60.0).let { (it + if (inc.delaySec % 60 >= 30) 1 else 0).coerceAtLeast(1) }, inc.mag >= 2, false)
+        }
         var sig = out.size + 1
         for (p in out) sig = sig * 31 + (p.pos.lat * 1e4).toInt() * 7 + (p.pos.lon * 1e4).toInt() + p.mins * 3 + (if (p.heavy) 1 else 0) + (if (p.dim) 2 else 0)
         if (sig == jamSig) return
@@ -6902,7 +6912,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private fun areaIncidents(pos: LL) {
         val dgt = dgtOn(pos)
         if ((!hasKey && !dgt) || !prefs.b(PreferenceKeys.INCIDENTS, true) || !prefs.b(PreferenceKeys.HAZARD_ICONS, true) || simMode != 0) {
-            if (nearIncidents.isNotEmpty()) { nearIncidents = emptyList(); pushHazards(hzProgress) }
+            if (nearIncidents.isNotEmpty()) { nearIncidents = emptyList(); pushHazards(hzProgress); pushJams() }
             return
         }
         val now = System.currentTimeMillis()
@@ -6918,9 +6928,12 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val dg = if (dgt) try { DgtIncidents.near(pos.lon - dLon, pos.lat - dLat, pos.lon + dLon, pos.lat + dLat) } catch (e: Exception) { emptyList() } else emptyList()
                 if (tt == null && dg.isEmpty()) null else (tt ?: emptyList()) to dg
             } ?: return@launch
-            val tt = got.first.filter { it.cat.lowercase() in setOf("roadclosed", "roadworks", "laneclosed") }
+            // Keep every Orbis category: jams, accidents and hazards were previously discarded here,
+            // leaving only roadworks and closures visible away from the route.
+            val tt = got.first.filter { hazardKind(it) >= 0 }
             nearIncidents = (tt + withoutDuplicates(got.second.filter { hazardKind(it) >= 0 }, got.first)).take(80)
             pushHazards(hzProgress)
+            pushJams()
         }
     }
 
@@ -6956,8 +6969,18 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     /** The map icon for an incident: roadworks and closures from anyone; accidents, hazards and broken-down cars from the DGT. */
     private fun hazardKind(inc: Incident): Int = when (inc.cat.lowercase()) {
-        "roadclosed" -> 2; "roadworks", "laneclosed" -> 1
-        else -> if (!inc.id.startsWith("dgt-")) -1 else when (inc.cat) { "breakdown" -> reportIcon("breakdown"); "accident" -> reportIcon("accident"); "danger" -> reportIcon("hazard"); else -> -1 }
+        "roadclosed" -> 2
+        "roadworks", "laneclosed" -> 1
+        "jam" -> 8
+        "accident" -> 4
+        "danger", "fog", "rain", "ice", "wind", "flooding", "dangerousconditions" -> 5
+        "breakdown", "brokendownvehicle" -> 6
+        else -> if (inc.id.startsWith("dgt-")) when (inc.cat) {
+            "breakdown" -> reportIcon("breakdown")
+            "accident" -> reportIcon("accident")
+            "danger" -> reportIcon("hazard")
+            else -> -1
+        } else -1
     }
 
     /** The DGT incidents that TomTom (or the route) doesn't already have within 100 m, so nothing is announced twice. */
