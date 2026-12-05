@@ -4287,37 +4287,17 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         // already has a limit; TomTom or Mapbox are asked only where it has none
         if (routeHere || !online() || (Plus.offered && osm != null)) return osm
         val pick = limitPick()
-        if (pick == "mapbox" || !hasKey || ttDown()) {
-            // Mapbox picked as the source, or no TomTom key (or TomTom not working right now) but a Mapbox token: Mapbox matches your
-            // last few positions to its roads and gives that road's limit
-            if (pick != "mapbox" && provider != "mapbox") return osm
-            val now = System.currentTimeMillis()
-            val way = osm?.wayId ?: 0L
-            val stale = now - mbAt > 20_000L || (mbPos?.let { Geo.dist(it, p) > 250.0 } ?: true)
-            // a new stretch of road or an old answer, at most once every 4 seconds
-            if ((way != mbWay || stale) && now - mbAt > 4000L) {
-                val trail = synchronized(mbTrail) { mbTrail.toList() }
-                if (trail.size >= 2) {
-                    mbAt = now; mbPos = p; mbWay = way
-                    mbLim = try { MapboxRest.speedLimit(mbToken, trail) } catch (e: Exception) { null }
-                }
-            }
-            val v = (if (osm == null || mbWay == way) mbLim else null) ?: return osm
-            if (v <= 0.0) return osm
-            limSrc = "Mapbox"
-            return Overpass.Limit(v, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true)
-        }
         // Orbis Reverse Geocoding v2 has no equivalent of the legacy returnSpeedLimit field.
-        // For off-route driving, use Mapbox matched-road maxspeed only when explicitly selected;
-        // otherwise retain the local/OpenStreetMap result instead of calling legacy Search.
-        if (pick != "mapbox" || !hasMapbox || mbToken.isBlank()) return osm
-        val tNow = System.currentTimeMillis()
+        // Prefer local/OpenStreetMap data in auto mode; Mapbox map matching is the optional live fallback.
+        val useMapbox = pick == "mapbox" || (pick == "auto" && osm == null && hasMapbox && mbToken.isNotBlank())
+        if (!useMapbox || !hasMapbox || mbToken.isBlank()) return osm
+        val now = System.currentTimeMillis()
         val way = osm?.wayId ?: 0L
-        val stale = tNow - mbAt > 20_000L || (mbPos?.let { Geo.dist(it, p) > 250.0 } ?: true)
-        if ((way != mbWay || stale) && tNow - mbAt > 4000L) {
+        val stale = now - mbAt > 20_000L || (mbPos?.let { Geo.dist(it, p) > 250.0 } ?: true)
+        if ((way != mbWay || stale) && now - mbAt > 4000L) {
             val trail = synchronized(mbTrail) { mbTrail.toList() }
             if (trail.size >= 2) {
-                mbAt = tNow; mbPos = p; mbWay = way
+                mbAt = now; mbPos = p; mbWay = way
                 mbLim = try { MapboxRest.speedLimit(mbToken, trail) } catch (e: Exception) { null }
             }
         }
