@@ -50,19 +50,23 @@ These are account-level product quotas shown on TomTom's pricing page; they are 
 
 1. Implement Orbis Routing v3 request/response adapter and parser tests using fixture responses.
 2. Switch online route planning and rerouting to Orbis v3 while preserving guidance, route alternatives, waypoints, and supported route preferences.
-3. Replace legacy Search API calls with Places Search v3 and migrate geocoding.
-4. Audit remaining TomTom endpoints and migrate only those with supported Orbis equivalents and acceptable free-tier quotas.
-5. Build all supported variants, run unit tests, and verify offline Valhalla navigation and the unchanged Mapbox renderer.
+3. Prioritize speed-limit and live-traffic behavior: use Routing v3 route sections for route-based speed limits and traffic delays; verify current Orbis Traffic v2 incident details and assess flow tiles for the Mapbox map.
+4. Remove the legacy reverse-geocode speed-limit dependency only after a viable off-route driving solution is confirmed. Keep OSM / Mapbox fallback behavior where appropriate.
+5. Leave search on its current provider unless a low-risk Orbis integration is justified; Google Maps share-to-app remains an acceptable destination-entry path. EV features are out of scope.
+6. Build all supported variants, run unit tests, and verify offline Valhalla navigation and the unchanged Mapbox renderer.
 
 ## Progress status (2026-12-05)
 
 - Online route planning and the Orbis Routing v3 response parser are implemented. Route-parser regression tests are present.
 - Rerouting is **not yet field-tested**. Keep it marked pending; do not treat it as a confirmed defect or as verified.
-- Search migration is the next implementation area. The current app still calls legacy Search API endpoints for type-ahead/full-text search, nearby POIs, chain lookup, charging availability, and reverse-geocoded speed limits.
-- TomTom Places Search API v3 uses the session-aware Suggest → Discover → Details flow. Suggest and Discover are POST requests with JSON bodies and required `TomTom-Api-Key`, `TomTom-Api-Version: 3`, and `Attributes` headers. The response schema uses GeoJSON coordinates ([longitude, latitude]) and fields such as `title`, `subtitles`, `position`, and `distanceInMeters`; it is not compatible with the existing legacy `poi` / `address` parser without an adapter.
-- Places Search API v3 does **not** support along-route search. The user has confirmed that along-route search is not required, so it should be removed from the migration target rather than preserved solely for that feature.
-- The current Orbis Reverse Geocoding v2 contract does not expose the legacy `returnSpeedLimit` parameter. Speed-limit lookup therefore needs a separate supported data source or an explicit feature decision; do not silently assume this endpoint is equivalent.
-- Charging availability and charger-specific connector/power metadata need a separate compatibility audit before changing their provider. Do not replace these with a generic nearby-place result if it would silently remove existing EV functionality.
+- Search migration is intentionally deprioritized. Existing search may remain; Google Maps share-to-app is an acceptable way to pass destinations.
+- EV charging features are explicitly out of scope and do not need migration.
+- Orbis Routing API v3 documents `speedLimit` route sections containing maximum speed restrictions. The current `parseOrbisV3()` already reads `sections.speedLimit` / `speedRestrictions`; route-based speed limits therefore have a supported response shape, but actual field availability in device responses still needs verification.
+- Orbis Routing API v3 also returns live-traffic route sections (`sections.traffic`) and route summary traffic delay. The current parser already maps these into route severity and delay segments; verify that the sections are present in actual responses and that the app consumes them correctly.
+- Orbis Traffic API v2 Incident Details is already implemented in `Geo.kt` using `/maps/orbis/traffic/incidents/details?apiVersion=2`, with GeoJSON geometry and incident attributes. Audit its call sites / rendering and validate the Orbis v2 field names before changing it.
+- Orbis Traffic API v2 also provides flow and incident vector/raster tiles. Assess whether flow tiles can be overlaid by the existing Mapbox renderer without replacing Mapbox.
+- The current Orbis Reverse Geocoding v2 contract does not expose the legacy `returnSpeedLimit` parameter. Off-route speed-limit lookup is therefore still unresolved; retain the existing OpenStreetMap / Mapbox fallbacks and investigate a quota-conscious Orbis Routing v3 path-reconstruction lookup before removing the legacy reverse-geocoder call.
+- Along-route POI search is not needed. EV-specific charging availability and charger metadata are out of scope.
 
 ## Important limitations
 
