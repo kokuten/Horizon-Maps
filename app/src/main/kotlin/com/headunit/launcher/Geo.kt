@@ -848,7 +848,8 @@ object TomTomRest {
             "fr" -> "fr-FR"; "he" -> "he-IL"; "hu" -> "hu-HU"; "id" -> "id-ID"; "it" -> "it-IT"; "nb" -> "nb-NO"; "nl" -> "nl-NL"; "pl" -> "pl-PL"
             "pt" -> "pt-PT"; "ptbr" -> "pt-BR"; "ro" -> "ro-RO"; "ru" -> "ru-RU"; "sk" -> "sk-SK"; "sv" -> "sv-SE"; "tr" -> "tr-TR"; else -> "en-GB"
         }
-        val url0 = "$API/traffic/incidents/details?apiVersion=2&timeValidity=present" + (if (noLang) "" else "&language=$ttLang") + "&bbox=$minLon,$minLat,$maxLon,$maxLat"
+        // Orbis v2 uses Accept-Language (the legacy language query parameter was removed).
+        val url0 = "$API/traffic/incidents/details?apiVersion=2&timeValidity=present&bbox=$minLon,$minLat,$maxLon,$maxLat"
         // (Horizon Maps Plus: through the key server, which adds the real key)
         val via = if (key == com.headunit.launcher.KeyServer.TT) com.headunit.launcher.KeyServer.tomtomVia("$url0&key=$key") else null
         val c = URL(via?.first ?: url0).also { com.headunit.launcher.Net.check() }.openConnection() as HttpURLConnection
@@ -856,8 +857,9 @@ object TomTomRest {
         if (via != null) c.setRequestProperty("X-Plus-Session", via.second) else c.setRequestProperty("TomTom-Api-Key", key)
         // (TomTom turns down the whole request for a field it doesn't know: the delay is "delayInSeconds", and asking for "delay"
         // failed almost every incident check with a 400, bijindas #225)
-        c.setRequestProperty("Attributes", "incidents(geometry(type,coordinates),properties(id,iconCategory,magnitudeOfDelay,delayInSeconds,from,to,roadNumbers,events(description)))")
+        c.setRequestProperty("Attributes", "incidents(type,geometry(type,coordinates),properties(id,iconCategory,magnitudeOfDelay,delayInSeconds,from,to,roadNumbers,events(description)))")
         c.setRequestProperty("TomTom-Api-Version", "2")
+        if (!noLang) c.setRequestProperty("Accept-Language", ttLang)
         c.setRequestProperty("User-Agent", "HorizonNav/1.0")
         val code = c.responseCode
         val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
@@ -875,36 +877,27 @@ object TomTomRest {
                 else for (n in 0 until co.length()) { val q = co.getJSONArray(n); pts += LL(q.getDouble(1), q.getDouble(0)) }
                 if (pts.isEmpty()) continue
                 val ev = pr.optJSONArray("events")?.optJSONObject(0)?.optString("description").orEmpty()
-                // TomTom gives the kind as a number (and the delay as "delay"): both were read wrongly before, so its jams had no
-                // delay and no colour, and its closures and roadworks were never recognised
-                val cat = when (pr.optInt("iconCategory", -1)) {
-                    1 -> "accident"; 6 -> "jam"; 7 -> "laneClosed"; 8 -> "roadClosed"; 9 -> "roadWorks"
-                    2, 3, 4, 5, 10, 11, 14 -> "danger"
-                    else -> pr.optString("iconCategory").let { if (it.isNotEmpty() && !it[0].isDigit()) it else "other" }
+                // Orbis v2 returns descriptive string enums (e.g. roadWorks, jam, major), not legacy numeric categories.
+                val rawCategory = pr.opt("iconCategory")?.toString().orEmpty()
+                val cat = when (rawCategory.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase()) {
+                    "accident" -> "accident"
+                    "jam" -> "jam"
+                    "lane_closed", "laneclosed" -> "laneclosed"
+                    "road_closed", "roadclosed" -> "roadclosed"
+                    "road_works", "roadworks" -> "roadworks"
+                    "dangerous_conditions", "fog", "rain", "ice", "wind", "flooding", "unknown" -> "danger"
+                    "broken_down_vehicle" -> "breakdown"
+                    else -> "other"
                 }
-                out += Incident(pr.optString("id"), cat, ev, pr.optInt("delay", pr.optInt("delayInSeconds", 0)), pts, pr.optInt("magnitudeOfDelay", 0).coerceIn(0, 3))
+                val rawMagnitude = pr.opt("magnitudeOfDelay")?.toString().orEmpty()
+                val magnitude = when (rawMagnitude.lowercase()) {
+                    "minor" -> 1; "moderate" -> 2; "major" -> 3
+                    else -> rawMagnitude.toIntOrNull()?.coerceIn(0, 3) ?: 0
+                }
+                out += Incident(pr.optString("id"), cat, ev, pr.optInt("delayInSeconds", 0), pts, magnitude)
             } catch (e: Exception) { /* skip bad entry */ }
         }
         return out
-    }
-
-    /** Posted speed limit at [p] (m/s) from TomTom's own road data, or null when it has none there. [heading] picks the right carriageway. */
-    /** A limit from TomTom's reverse geocoder, with the road it belongs to (to check it's the road you're on). */
-    class RoadLimit(val ms: Double, val street: String, val refs: List<String>)
-
-    fun speedLimit(key: String, p: LL, heading: Double): RoadLimit? {
-        val k = URLEncoder.encode(key, "UTF-8")
-        val hd = if (heading >= 0) "&heading=${heading.toInt() % 360}" else ""
-        // a tight radius: a wide one happily returns the limit of a side road or a parallel slip road
-        val body = get("https://api.tomtom.com/search/2/reverseGeocode/${p.lat},${p.lon}.json?key=$k&returnSpeedLimit=true&radius=25$hd", 6000, 8000)
-        val addr = JSONObject(body).optJSONArray("addresses")?.optJSONObject(0)?.optJSONObject("address") ?: return null
-        val v = addr.optString("speedLimit").trim().uppercase()
-        val m = Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*(KPH|MPH)$").find(v) ?: return null
-        val n = m.groupValues[1].toDouble()
-        if (n <= 0.0) return null
-        val ra = addr.optJSONArray("routeNumbers")
-        val refs = if (ra == null) emptyList() else (0 until ra.length()).map { ra.optString(it) }.filter { it.isNotBlank() }
-        return RoadLimit(if (m.groupValues[2] == "MPH") n * 0.44704 else n / 3.6, addr.optString("streetName").ifBlank { addr.optString("street") }, refs)
     }
 
     private fun snake(m: String) = m.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").uppercase()

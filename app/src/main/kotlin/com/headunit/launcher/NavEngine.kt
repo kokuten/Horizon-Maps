@@ -4223,10 +4223,6 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     // ---- speed limit, speed cameras (real GPS + OpenStreetMap) ----
     @Volatile private var limitBusy = false
-    @Volatile private var ttAt = 0L
-    @Volatile private var ttPos: LL? = null
-    @Volatile private var ttWay = -1L
-    @Volatile private var ttLim: TomTomRest.RoadLimit? = null
     private var routeLimitAt = 0L
     private var routeLimitShown = false
     /** Drop only a value supplied by the previous route; live road lookups must remain intact. */
@@ -4254,8 +4250,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private fun routeLimitLive() = route != null && !previewing && System.currentTimeMillis() - routeLimitAt < 4000L
 
     /**
-     * The limit of the road at [p]: with a TomTom key (built in or your own), TomTom's road data supplies it; OpenStreetMap supplies
-     * the road name, and the limit when TomTom has none or can't be reached.
+     * The limit of the road at [p]: route sections come from Orbis Routing v3; off-route limits use
+     * OpenStreetMap (or Mapbox when explicitly selected). Orbis reverse geocoding has no speed-limit field.
      */
     private val mbTrail = ArrayList<LL>()
     @Volatile private var mbAt = 0L
@@ -4311,19 +4307,24 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             limSrc = "Mapbox"
             return Overpass.Limit(v, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true)
         }
+        // Orbis Reverse Geocoding v2 has no equivalent of the legacy returnSpeedLimit field.
+        // For off-route driving, use Mapbox matched-road maxspeed only when explicitly selected;
+        // otherwise retain the local/OpenStreetMap result instead of calling legacy Search.
+        if (pick != "mapbox" || !hasMapbox || mbToken.isBlank()) return osm
         val tNow = System.currentTimeMillis()
         val way = osm?.wayId ?: 0L
-        val stale = tNow - ttAt > 15_000L || (ttPos?.let { Geo.dist(it, p) > 200.0 } ?: true)
-        // a new stretch of road (OpenStreetMap splits roads where the limit changes) or an old answer: ask TomTom again,
-        // but never more than once every 2.5 seconds, which keeps well inside the free allowance
-        if ((way != ttWay || stale) && tNow - ttAt > 2500L) {
-            ttAt = tNow; ttPos = p; ttWay = way
-            ttLim = try { TomTomRest.speedLimit(apiKey, p, hd) } catch (e: Exception) { null }
+        val stale = tNow - mbAt > 20_000L || (mbPos?.let { Geo.dist(it, p) > 250.0 } ?: true)
+        if ((way != mbWay || stale) && tNow - mbAt > 4000L) {
+            val trail = synchronized(mbTrail) { mbTrail.toList() }
+            if (trail.size >= 2) {
+                mbAt = tNow; mbPos = p; mbWay = way
+                mbLim = try { MapboxRest.speedLimit(mbToken, trail) } catch (e: Exception) { null }
+            }
         }
-        // TomTom's limit whenever it has one (it's the more complete and up-to-date source); OpenStreetMap is the backup
-        val tt = (if (osm == null || ttWay == way) ttLim else null) ?: return osm
-        limSrc = "TomTom"
-        return Overpass.Limit(tt.ms, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true)
+        val v = (if (osm == null || mbWay == way) mbLim else null) ?: return osm
+        if (v <= 0.0) return osm
+        limSrc = "Mapbox"
+        return Overpass.Limit(v, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true)
     }
     @Volatile private var limSrc = ""
     /** What the speed limit sign last showed and where it came from, for the problem report (no road names or places). */
