@@ -512,82 +512,187 @@ object TomTomRest {
         val k = URLEncoder.encode(key, "UTF-8")
         val loc = (listOf(from) + via + listOf(to)).joinToString(":") { "${it.lat},${it.lon}" }
         val n = if (alternatives) 2 else 0
-        val base = "$API/routing/calculateRoute/$loc/json?key=$k&apiVersion=2&maxAlternatives=$n"
-        val iso = if (departAtMs > 0) java.net.URLEncoder.encode(java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date(departAtMs)), "UTF-8") else ""
-        val dep = if (iso.isNotEmpty()) "&departAt=$iso" else ""
-        // (TomTom's routing has no Japanese: an unknown language would fail the route, so British English is asked for there)
-        // (and Traditional Chinese guidance is Taiwan's, whatever the phone's region)
-        val lang = "&language=" + URLEncoder.encode(when (L.lang) { "ja", "ur", "kn", "mr", "uk", "vi", "ml", "ta", "te", "mk" -> "en-GB"; "bs" -> "hr-HR"; "nb" -> "no-NO"; "esar", "esmx" -> "es-MX"; "zh" -> "zh-TW"; "zhhk" -> "zh-HK"; "zhs" -> "zh-CN"; else -> L.locale.toLanguageTag() }, "UTF-8")
-        // The classic routing API is tried first: it returns turn-by-turn instructions, roundabout exits and lane data.
-        // The newer Orbis routing API does not return any guidance, so it is only a fallback for the line itself.
-        val prefs = avoid.joinToString("") { "&avoid=$it" } + (if (routeType != "fastest") "&routeType=$routeType" else "")
-        // the direction you are travelling stops the route sending you the wrong way down the road you are on (used when rerouting)
-        val hd = if (headingDeg >= 0) "&vehicleHeading=${headingDeg.toInt() % 360}" else ""
-        val classic = "$CLASSIC/$loc/json?key=$k&maxAlternatives=$n&traffic=true&routeRepresentation=polyline&instructionsType=text$prefs$hd${Vehicle.tomtom()}"
-        val attempts = ArrayList<String>()
-        if (quick) {
-            // rerouting: only two quick tries, so a weak signal does not leave you waiting through ten slow requests
-            attempts += "$classic$lang&sectionType=traffic&sectionType=lanes&sectionType=tunnel"
-            attempts += "$classic$lang&sectionType=traffic&sectionType=lanes"
-            attempts += classic
-        } else {
-        if (dep.isNotEmpty()) {
-            attempts += "$classic$dep$lang&sectionType=traffic&sectionType=lanes&sectionType=tunnel"
-            attempts += "$classic$dep$lang&sectionType=traffic&sectionType=lanes"
-            attempts += "$classic$dep&sectionType=traffic&sectionType=lanes"
-            attempts += "$classic$dep"
+        if (Vehicle.lorry) throw IOException("Orbis car routing does not yet support this lorry profile")
+        val request = JSONObject()
+        fun geoPoint(p: LL) = JSONObject().put("type", "Point").put("coordinates", JSONArray().put(p.lon).put(p.lat))
+        val locations = JSONObject().put("origin", geoPoint(from)).put("destination", geoPoint(to))
+        if (via.isNotEmpty()) {
+            val coords = JSONArray()
+            via.forEach { coords.put(JSONArray().put(it.lon).put(it.lat)) }
+            locations.put("waypoints", JSONObject().put("type", "MultiPoint").put("coordinates", coords))
         }
-        if (evParams.isNotEmpty()) attempts += "$classic$lang&sectionType=traffic&sectionType=lanes$evParams"
-        attempts += "$classic$lang&sectionType=traffic&sectionType=lanes&sectionType=tunnel"
-        attempts += "$classic$lang&sectionType=traffic&sectionType=lanes"
-        attempts += "$classic&sectionType=traffic&sectionType=lanes"
-        attempts += "$classic&sectionType=traffic"
-        attempts += classic
-        // the Orbis fallback cannot take areas to avoid, so it is only used for ordinary requests
-        // (nor a lorry's size: a lorry gets no route rather than a car's one under a low bridge)
-        if (avoidJson == null && !Vehicle.lorry) {
-            if (dep.isNotEmpty()) attempts += "$base$dep&sectionType=traffic"
-            attempts += "$base&traffic=live&sectionType=traffic"
-            attempts += base
-        }
-        }
-        // ask for the posted speed limits along the route too (exact for the road you are actually on); if this server ever
-        // refuses that, it is remembered and not asked again
-        if (speedSecOk) {
-            val withLimits = ArrayList<String>()
-            for (u in attempts) { if (u.contains("sectionType=lanes")) withLimits += "$u&sectionType=speedLimit"; withLimits += u }
-            attempts.clear(); attempts.addAll(withLimits)
-        }
-        if (!tunnelSecOk) attempts.removeAll { it.contains("sectionType=tunnel") }
-        var body: String? = null
-        var last: IOException? = null
-        departApplied = false
-        for ((idx, u) in attempts.withIndex()) {
-            try {
-                body = if (avoidJson != null && u.startsWith(CLASSIC)) post(u, avoidJson, if (quick) 8000 else 15000, if (quick) 12000 else 25000)
-                else get(u, if (quick) 8000 else 15000, if (quick) 12000 else 25000)
-                departApplied = departAtMs > 0 && u.contains("departAt="); break
+        request.put("routePlanningLocations", locations)
+        request.put("guidance", "instructions").put("instructionPhonetics", "ipa")
+            .put("travelMode", "car").put("traffic", "live")
+            .put("routeType", when (routeType.lowercase()) {
+                "shortest", "short" -> "short"
+                "eco", "efficient" -> "efficient"
+                "thrilling" -> "thrilling"
+                else -> "fast"
+            })
+        if (alternatives) request.put("maxPathAlternativeRoutes", 2)
+        if (departAtMs > 0L) request.put("departureDateTime", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date(departAtMs)))
+        if (headingDeg >= 0) request.put("vehicleHeadingInDegrees", headingDeg.toInt().coerceIn(0, 359))
+        if (avoid.isNotEmpty()) {
+            val mapped = JSONArray()
+            avoid.forEach { value ->
+                val v = when (value.lowercase()) {
+                    "tollroads", "toll_roads" -> "tollRoads"
+                    "motorways" -> "motorways"
+                    "ferries" -> "ferries"
+                    "unpavedroads", "unpaved_roads" -> "unpavedRoads"
+                    "cartrains" -> "carTrains"
+                    else -> ""
+                }
+                if (v.isNotBlank()) mapped.put(v)
             }
-            catch (e: IOException) {
-                last = e
-                val m = e.message ?: ""
-                if (m.startsWith("HTTP 400") && u.contains("sectionType=tunnel")) tunnelSecOk = false
-                else if (m.startsWith("HTTP 400") && u.contains("sectionType=speedLimit")) speedSecOk = false
-                // no signal, a bad key or too many requests: trying the other request variants cannot help (and only uses up the quota)
-                if (!m.startsWith("HTTP") || m.startsWith("HTTP 401") || m.startsWith("HTTP 403") || m.startsWith("HTTP 429")) break
+            if (mapped.length() > 0) request.put("avoids", mapped)
+        }
+        if (avoidJson != null) {
+            val legacyRects = JSONObject(avoidJson).optJSONObject("avoidAreas")?.optJSONArray("rectangles") ?: JSONArray()
+            val features = JSONArray()
+            for (i in 0 until legacyRects.length()) {
+                val rect = legacyRects.optJSONObject(i) ?: continue
+                val sw = rect.optJSONObject("southWestCorner") ?: continue
+                val ne = rect.optJSONObject("northEastCorner") ?: continue
+                features.put(JSONObject().put("type", "Feature")
+                    .put("bbox", JSONArray().put(sw.optDouble("longitude")).put(sw.optDouble("latitude")).put(ne.optDouble("longitude")).put(ne.optDouble("latitude")))
+                    .put("geometry", JSONObject.NULL))
+            }
+            if (features.length() > 0) request.put("avoidAreas", JSONObject().put("rectangles", features))
+        }
+        val endpoint = "https://api.tomtom.com/maps/orbis/routing/routes/calculate?apiVersion=3"
+        val requestUrl = if (key == KeyServer.TT) "$endpoint&key=$key" else endpoint
+        val viaProxy = KeyServer.tomtomVia(requestUrl)
+        val c = URL(viaProxy?.first ?: requestUrl).also { Net.check() }.openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = if (quick) 8000 else 15000
+        c.readTimeout = if (quick) 12000 else 25000
+        c.setRequestProperty("User-Agent", "HorizonNav/1.0")
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Attributes", "routes")
+        c.setRequestProperty("Accept-Language", when (L.lang) {
+            "ja" -> "ja-JP"; "zh" -> "zh-TW"; "zhhk" -> "zh-HK"; "zhs" -> "zh-CN"
+            "en" -> "en-GB"; "de" -> "de-DE"; "fr" -> "fr-FR"; "es", "esar", "esmx" -> "es-ES"
+            else -> L.locale.toLanguageTag()
+        })
+        if (viaProxy != null) c.setRequestProperty("X-Plus-Session", viaProxy.second)
+        else c.setRequestProperty("TomTom-Api-Key", key)
+        c.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        val response = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        c.disconnect()
+        if (code !in 200..299) {
+            val detail = try { JSONObject(response).optJSONObject("detailedError")?.optString("message").orEmpty() } catch (_: Exception) { "" }
+            val message = when (code) {
+                401, 403 -> "TomTom Orbis did not accept the API key. Check that Routing API access is enabled."
+                429 -> "TomTom Orbis free quota or rate limit has been reached. Try again later."
+                else -> detail.ifBlank { "HTTP $code ${response.take(160)}" }
+            }
+            val error = IOException(message)
+            NetHealth.note(error, "TomTom Orbis route")
+            throw error
+        }
+        departApplied = departAtMs > 0L
+        val arr = JSONObject(response).optJSONArray("routes") ?: JSONArray()
+        if (arr.length() == 0) throw IOException("TomTom Orbis returned no routes")
+        return (0 until arr.length()).map { parseOrbisV3(arr.getJSONObject(it)) }
+    }
+
+    /** Parse the Orbis Routing API v3 GeoJSON response into the app's route model. */
+    private fun parseOrbisV3(r: JSONObject): Route {
+        val pts = ArrayList<LL>()
+        val legs = r.optJSONArray("legs") ?: JSONArray()
+        for (i in 0 until legs.length()) {
+            val coords = legs.optJSONObject(i)?.optJSONObject("path")?.optJSONArray("coordinates") ?: continue
+            for (n in 0 until coords.length()) {
+                val pair = coords.optJSONArray(n) ?: continue
+                if (pair.length() < 2) continue
+                val p = LL(pair.optDouble(1), pair.optDouble(0))
+                if (p.lat.isFinite() && p.lon.isFinite() && (pts.isEmpty() || Geo.dist(pts.last(), p) > 0.1)) pts += p
             }
         }
-        if (body == null) {
-            val m = last?.message ?: ""
-            NetHealth.note(last, "TomTom route")
-            // a refused key or a used-up daily limit comes back already explained ("TomTom didn't accept the API key…"): that isn't
-            // "no signal". Turning it into one stopped the switch to Mapbox and left the route waiting for a signal that was there
-            // all along, starting only when TomTom happened to answer, or never (GitHub #269, #281, #291)
-            val explained = m.startsWith("TomTom didn't accept") || m.startsWith("This TomTom key")
-            throw IOException(if (explained) m else if (!m.startsWith("HTTP")) "no signal" else if (m.startsWith("HTTP 429")) "too many requests, try again in a moment" else m.ifBlank { "Routing failed" })
+        if (pts.size < 2) throw IOException("TomTom Orbis returned a route without usable geometry")
+        val cum = DoubleArray(pts.size)
+        for (i in 1 until pts.size) cum[i] = cum[i - 1] + Geo.dist(pts[i - 1], pts[i])
+        val instructions = r.optJSONArray("instructions") ?: JSONArray()
+        val steps = ArrayList<Step>()
+        for (i in 0 until instructions.length()) {
+            val ins = instructions.optJSONObject(i) ?: continue
+            val raw = ins.optString("maneuver")
+            val man = when (raw) {
+                "depart" -> "DEPART"
+                "arrive", "arriveAhead", "waypointReached", "waypointLeft", "waypointRight" -> "ARRIVE"
+                "arriveLeft" -> "ARRIVE_LEFT"; "arriveRight" -> "ARRIVE_RIGHT"
+                "keepLeft" -> "KEEP_LEFT"; "keepRight" -> "KEEP_RIGHT"
+                "keepCenter", "continueStraight" -> "STRAIGHT"
+                "turnSlightRight" -> "BEAR_RIGHT"; "turnRight" -> "TURN_RIGHT"; "turnSharpRight" -> "SHARP_RIGHT"
+                "turnSlightLeft" -> "BEAR_LEFT"; "turnLeft" -> "TURN_LEFT"; "turnSharpLeft" -> "SHARP_LEFT"
+                "makeUTurn" -> "MAKE_UTURN"
+                "roundaboutBack" -> "ROUNDABOUT_BACK"
+                "roundaboutStraight", "exitRoundabout" -> "ROUNDABOUT_CROSS"
+                "roundaboutSlightRight", "roundaboutRight", "roundaboutSharpRight" -> "ROUNDABOUT_RIGHT"
+                "roundaboutSlightLeft", "roundaboutLeft", "roundaboutSharpLeft" -> "ROUNDABOUT_LEFT"
+                "exitMotorwayLeft", "switchMotorwayLeft" -> "MOTORWAY_EXIT_LEFT"
+                "exitMotorwayRight", "switchMotorwayRight" -> "MOTORWAY_EXIT_RIGHT"
+                "exitMotorwayMiddle", "switchMotorwayMiddle" -> "TAKE_EXIT"
+                "takeShipFerry", "takeCarTrain" -> "TAKE_FERRY"
+                "leaveShipFerry", "leaveCarTrain", "passTollgate", "crossBorder" -> "STRAIGHT"
+                else -> snake(raw.ifBlank { "continueStraight" })
+            }
+            val street = ins.optJSONObject("nextRoadInformation")?.optJSONObject("streetName")?.optString("text").orEmpty()
+            val sign = ins.optJSONObject("signpost")
+            val exitNo = sign?.optJSONObject("exitNumber")?.optString("text").orEmpty()
+            val toward = sign?.optJSONObject("towardName")?.optString("text").orEmpty()
+            val roadNo = ins.optJSONObject("nextRoadInformation")?.optJSONArray("roadShields")?.optJSONObject(0)?.optJSONObject("roadNumber")?.optString("text").orEmpty()
+            val message = ins.optString("message").ifBlank { Geo.maneuverText(man, ins.optInt("roundaboutExitNumber")) + if (street.isNotBlank()) " $street" else "" }
+            steps += Step(ins.optDouble("routeOffsetInMeters", 0.0), man, street, message,
+                ins.optInt("roundaboutExitNumber", 0), exitNo, toward,
+                ref = roadNo.takeIf { it.isNotBlank() && !it.equals(street, true) && it.length <= 8 }.orEmpty())
         }
-        val arr = JSONObject(body).optJSONArray("routes") ?: JSONArray()
-        return (0 until arr.length()).map { parse(arr.getJSONObject(it)) }
+        val sections = r.optJSONObject("sections") ?: JSONObject()
+        val sev = IntArray(max(0, pts.size - 1))
+        val delays = ArrayList<DelaySeg>()
+        val traffic = sections.optJSONArray("traffic") ?: JSONArray()
+        for (i in 0 until traffic.length()) {
+            val sec = traffic.optJSONObject(i) ?: continue
+            val a = sec.optInt("startPathIndex", 0).coerceIn(0, sev.size)
+            val b = sec.optInt("endPathIndex", a).coerceIn(0, sev.size)
+            val delay = sec.optDouble("delayDurationInSeconds", 0.0)
+            val category = sec.optString("iconCategory")
+            val magnitude = sec.optString("delayMagnitude")
+            val level = when { category == "roadClosed" || magnitude == "major" -> 2; magnitude == "moderate" || category == "jam" -> 1; else -> 0 }
+            if (delay > 0 && b > a) delays += DelaySeg(cum[a], cum[b], delay)
+            if (level > 0) for (j in a until b) sev[j] = max(sev[j], level)
+        }
+        val tunnels = sections.optJSONArray("tunnel") ?: JSONArray()
+        val tunnelSecs = ArrayList<Pair<Double, Double>>()
+        for (i in 0 until tunnels.length()) {
+            val sec = tunnels.optJSONObject(i) ?: continue
+            val a = sec.optInt("startPathIndex", 0).coerceIn(0, pts.lastIndex)
+            val b = sec.optInt("endPathIndex", a).coerceIn(0, pts.lastIndex)
+            if (b > a && cum[b] - cum[a] >= 60.0) tunnelSecs += cum[a] to cum[b]
+        }
+        val limits = ArrayList<LimitSec>()
+        val speed = sections.optJSONArray("speedLimit") ?: JSONArray()
+        for (i in 0 until speed.length()) {
+            val sec = speed.optJSONObject(i) ?: continue
+            val restrictions = sec.optJSONArray("speedRestrictions") ?: continue
+            val kmh = (0 until restrictions.length()).mapNotNull { idx ->
+                restrictions.optJSONObject(idx)?.takeIf { it.optString("type") == "maximum" }?.optDouble("inKilometersPerHour", -1.0)
+            }.filter { it in 1.0..200.0 }.minOrNull() ?: continue
+            val a = sec.optInt("startPathIndex", 0).coerceIn(0, pts.lastIndex)
+            val b = sec.optInt("endPathIndex", a).coerceIn(0, pts.lastIndex)
+            if (b > a) limits += LimitSec(cum[a], cum[b], kmh / 3.6)
+        }
+        val summary = r.optJSONObject("summary") ?: JSONObject()
+        val len = summary.optDouble("lengthInMeters", cum.last())
+        val time = summary.optDouble("travelDurationInSeconds", 0.0)
+        val delay = summary.optDouble("trafficDelayDurationInSeconds", 0.0)
+        return Route(pts, cum, steps, len, time, delay, emptyList(), sev).also {
+            it.from = "tomtom"; it.freeFlow = max(0.0, time - delay); it.delays = delays
+            it.tunnels = tunnelSecs; it.limits = limits; it.toll = (sections.optJSONArray("toll")?.length() ?: 0) > 0
+        }
     }
 
     /** What to ask TomTom's search for each kind of place. */
