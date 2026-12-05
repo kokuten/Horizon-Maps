@@ -882,9 +882,9 @@ object TomTomRest {
                 val cat = when (rawCategory.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase()) {
                     "accident" -> "accident"
                     "jam" -> "jam"
-                    "lane_closed", "laneclosed" -> "laneclosed"
-                    "road_closed", "roadclosed" -> "roadclosed"
-                    "road_works", "roadworks" -> "roadworks"
+                    "lane_closed", "laneclosed" -> "laneClosed"
+                    "road_closed", "roadclosed" -> "roadClosed"
+                    "road_works", "roadworks" -> "roadWorks"
                     "dangerous_conditions", "fog", "rain", "ice", "wind", "flooding", "unknown" -> "danger"
                     "broken_down_vehicle" -> "breakdown"
                     else -> "other"
