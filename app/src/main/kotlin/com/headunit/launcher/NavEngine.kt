@@ -3869,7 +3869,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (!inc.cat.equals("jam", true) || inc.delaySec < 60 || inc.pts.isEmpty()) continue
             val p = inc.pts.first()
             if (out.any { Geo.dist(it.pos, p) < 80.0 }) continue
-            out += MapBinding.JamPin(p, (inc.delaySec / 60.0).let { (it + if (inc.delaySec % 60 >= 30) 1 else 0).coerceAtLeast(1) }, inc.mag >= 2, false)
+            out += MapBinding.JamPin(p, ((inc.delaySec + 30) / 60).coerceAtLeast(1), inc.mag >= 2, false)
         }
         var sig = out.size + 1
         for (p in out) sig = sig * 31 + (p.pos.lat * 1e4).toInt() * 7 + (p.pos.lon * 1e4).toInt() + p.mins * 3 + (if (p.heavy) 1 else 0) + (if (p.dim) 2 else 0)
