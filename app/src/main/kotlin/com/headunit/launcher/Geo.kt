@@ -533,6 +533,7 @@ object TomTomRest {
         if (alternatives) request.put("maxPathAlternativeRoutes", 2)
         if (departAtMs > 0L) request.put("departureDateTime", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date(departAtMs)))
         if (headingDeg >= 0) request.put("vehicleHeadingInDegrees", headingDeg.toInt().coerceIn(0, 359))
+        if (Vehicle.topSpeedMs > 0.0) request.put("vehicleMaxSpeedInKilometersPerHour", Math.round(Vehicle.topSpeedMs * 3.6).toInt().coerceIn(1, 250))
         if (avoid.isNotEmpty()) {
             val mapped = JSONArray()
             avoid.forEach { value ->
@@ -645,8 +646,11 @@ object TomTomRest {
             val exitNo = sign?.optJSONObject("exitNumber")?.optString("text").orEmpty()
             val toward = sign?.optJSONObject("towardName")?.optString("text").orEmpty()
             val roadNo = ins.optJSONObject("nextRoadInformation")?.optJSONArray("roadShields")?.optJSONObject(0)?.optJSONObject("roadNumber")?.optString("text").orEmpty()
-            val message = ins.optString("message").ifBlank { Geo.maneuverText(man, ins.optInt("roundaboutExitNumber")) + if (street.isNotBlank()) " $street" else "" }
-            steps += Step(ins.optDouble("routeOffsetInMeters", 0.0), man, street, message,
+            val message = ins.optString("message").ifBlank { ins.optString("instructionMessage") }
+                .ifBlank { Geo.maneuverText(man, ins.optInt("roundaboutExitNumber")) + if (street.isNotBlank()) " $street" else "" }
+            val offset = ins.optDouble("routeOffsetInMeters", 0.0)
+            if (raw == "exitRoundabout" && steps.lastOrNull()?.let { it.maneuver.startsWith("ROUNDABOUT") && offset - it.off < 200.0 } == true) continue
+            steps += Step(offset, man, street, message,
                 ins.optInt("roundaboutExitNumber", 0), exitNo, toward,
                 ref = roadNo.takeIf { it.isNotBlank() && !it.equals(street, true) && it.length <= 8 }.orEmpty())
         }
