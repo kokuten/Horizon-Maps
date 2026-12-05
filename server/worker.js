@@ -244,7 +244,7 @@ async function tomtom(req, env, url, ctx) {
   q.delete("key");
   const headers = { "content-type": req.headers.get("content-type") || "application/json" };
   // (the traffic incidents service is told which details to send in a header of its own)
-  for (const h of ["attributes", "tomtom-api-version", "accept-language"]) { const v = req.headers.get(h); if (v) headers[h] = v; }
+  for (const h of ["attributes", "tomtom-api-version", "tomtom-api-key", "accept-language"]) { const v = req.headers.get(h); if (v) headers[h] = v; }
 
   // incidents in a box: one shared answer for everyone in the same grid square (see above)
   let cacheKey = null;
