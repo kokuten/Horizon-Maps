@@ -53,7 +53,14 @@ async function health(env) {
   }
   if (env.TOMTOM_KEY) {
     try {
-      const r = await fetch(`https://api.tomtom.com/search/2/geocode/london.json?limit=1&key=${encodeURIComponent(env.TOMTOM_KEY)}`);
+      const r = await fetch("https://api.tomtom.com/maps/orbis/routing/routes/calculate?apiVersion=3", {
+        method: "POST",
+        headers: { "content-type": "application/json", "tomtom-api-key": env.TOMTOM_KEY, "attributes": "routes" },
+        body: JSON.stringify({ routePlanningLocations: {
+          origin: { type: "Point", coordinates: [-0.1276, 51.5072] },
+          destination: { type: "Point", coordinates: [-0.1181, 51.5099] }
+        } })
+      });
       out.tomtom = r.ok ? "ok" : "TomTom: HTTP " + r.status;
     } catch (e) { out.tomtom = "could not reach TomTom"; }
   }
