@@ -601,7 +601,7 @@ object TomTomRest {
     }
 
     /** Parse the Orbis Routing API v3 GeoJSON response into the app's route model. */
-    private fun parseOrbisV3(r: JSONObject): Route {
+    internal fun parseOrbisV3(r: JSONObject): Route {
         val pts = ArrayList<LL>()
         val legs = r.optJSONArray("legs") ?: JSONArray()
         for (i in 0 until legs.length()) {
@@ -623,9 +623,10 @@ object TomTomRest {
             val raw = ins.optString("maneuver")
             val man = when (raw) {
                 "depart" -> "DEPART"
-                "arrive", "arriveAhead", "waypointReached", "waypointLeft", "waypointRight" -> "ARRIVE"
+                "arrive", "arriveAhead", "waypointReached", "waypointAhead", "waypointLeft", "waypointRight" -> "ARRIVE"
                 "arriveLeft" -> "ARRIVE_LEFT"; "arriveRight" -> "ARRIVE_RIGHT"
-                "keepLeft" -> "KEEP_LEFT"; "keepRight" -> "KEEP_RIGHT"
+                "keepLeft", "mergeLeftLane", "enterCarpoolLaneLeft", "exitCarpoolLaneLeft" -> "KEEP_LEFT"
+                "keepRight", "mergeRightLane", "enterCarpoolLaneRight", "exitCarpoolLaneRight" -> "KEEP_RIGHT"
                 "keepCenter", "continueStraight" -> "STRAIGHT"
                 "turnSlightRight" -> "BEAR_RIGHT"; "turnRight" -> "TURN_RIGHT"; "turnSharpRight" -> "SHARP_RIGHT"
                 "turnSlightLeft" -> "BEAR_LEFT"; "turnLeft" -> "TURN_LEFT"; "turnSharpLeft" -> "SHARP_LEFT"
