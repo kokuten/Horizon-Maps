@@ -18,8 +18,8 @@ object RouteGuidancePolicy {
 object SignalGuidancePolicy {
     /**
      * Returns the ordinal of the signal at [turnOff] (1 = next signal, 2 = second, etc.).
-     * Signals within 60 m are treated as one junction. A signal must be within 35 m
-     * of the turn; otherwise the route is not described as a signal-controlled turn.
+     * Signals within 70 m are treated as one junction. Kerbside signal coordinates can
+     * sit farther from the route maneuver point, so allow 55 m before / 30 m after it.
      * Returns 0 when the data does not support a reliable ordinal.
      */
     fun countAtTurn(offsets: DoubleArray, progress: Double, turnOff: Double): Int {
@@ -28,9 +28,9 @@ object SignalGuidancePolicy {
         for (off in offsets) {
             if (off <= progress + 5.0) continue
             if (off > turnOff + 25.0) break
-            if (off - last > 60.0) groups++
+            if (off - last > 70.0) groups++
             last = off
         }
-        return if (groups in 1..9 && last >= turnOff - 35.0) groups else 0
+        return if (groups in 1..9 && last >= turnOff - 55.0) groups else 0
     }
 }
