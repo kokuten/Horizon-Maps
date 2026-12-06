@@ -4303,6 +4303,9 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** The limits that came with route [r] are used: on Auto, or when they're from the source picked (an offline route has no other). */
     private fun routeLimitsWanted(r: Route): Boolean { val pick = limitPick(); return pick == "auto" || r.from.isBlank() || r.from == pick }
 
+    /** True when an active route must not suppress the separately selected Mapbox road lookup. */
+    private fun pickForLimitsOnRoute(routeHere: Boolean): Boolean = routeHere && limitPick() != "mapbox"
+
     private fun lookUpLimit(p: LL, hd: Double, routeHere: Boolean): Overpass.Limit? {
         // the country you're in (from where you are), not the head unit's language setting, which is often US English anywhere
         val osm = Overpass.speedLimit(p, hd, if (Overpass.countryAt(p) == "GB") "GB" else detectedCountry.ifBlank { Overpass.countryAt(p) })
@@ -4315,7 +4318,9 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         }
         // Plus (the developer pays for every call): no paid lookup per stretch of road while the downloaded area or OpenStreetMap
         // already has a limit; TomTom or Mapbox are asked only where it has none
-        if (routeHere || !online() || (Plus.offered && osm != null)) return osm
+        // A selected Mapbox speed-limit source must remain independent of the active route provider.
+        // TomTom route sections are not authoritative when Mapbox was explicitly selected.
+        if ((routeHere && pickForLimitsOnRoute(routeHere)) || !online() || (Plus.offered && osm != null)) return osm
         val pick = limitPick()
         // Orbis Reverse Geocoding v2 has no equivalent of the legacy returnSpeedLimit field.
         // Prefer local/OpenStreetMap data in auto mode; Mapbox map matching is the optional live fallback.
@@ -4516,7 +4521,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     val r = withContext(Dispatchers.IO) { lookUpLimit(look, hd, routeHere) }
                     if (r != null) {
                         if (r.wayId != 0L || r.road.isNotBlank()) noteRoad(r.road, hd); limitFails = 0
-                        if (!routeLimitLive()) showLimit(r, p.pos)
+                        if (!routeLimitLive() || limitPick() == "mapbox") showLimit(r, p.pos)
                     } else if (Overpass.lastError == null) {
                         // looked fine, but you're not on a mapped road (a car park, a new estate): no road name or limit rather than the
                         // last road's
