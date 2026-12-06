@@ -9315,7 +9315,17 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     fun skipTurn() {
         val r = route ?: return
         if (simMode == 0 || previewing) return
-        val next = r.steps.firstOrNull { it.off > simDist + 260.0 } ?: return
+        // Skip to a real manoeuvre, not a DEPART / STRAIGHT / FOLLOW shaping instruction.
+        // Those can be frequent in Orbis guidance and otherwise make Skip appear to do nothing useful.
+        val next = r.steps.firstOrNull { step ->
+            val maneuver = step.maneuver.uppercase()
+            step.off > simDist + 260.0 &&
+                maneuver != "STRAIGHT" && maneuver != "FOLLOW" &&
+                !maneuver.startsWith("DEPART") && !maneuver.startsWith("ARRIVE")
+        } ?: run {
+            toast(L.t("No further turns on this route"), 2500)
+            return
+        }
         simDist = max(simDist, next.off - 250.0)
         // a jump along the route on purpose: not mistaken for having left it (a far-off point on the route reads as a different
         // road), and the arrow is put there straight away rather than gliding the whole way
