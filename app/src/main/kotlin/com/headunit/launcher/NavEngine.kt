@@ -7796,7 +7796,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 thenStreet = if (thenOn) nxt?.street.orEmpty() else "",
                 ref = cur.ref, thenRef = if (thenOn) nxt?.ref.orEmpty() else "",
                 thenRbIn = if (thenOn) (nxt?.rbIn ?: -1.0) else -1.0, thenRbOut = if (thenOn) (nxt?.rbOut ?: -1.0) else -1.0,
-                landmark = if (d <= 500) when (lm) { 1 -> L.t("At the lights"); 2 -> L.t("At the second set of lights"); 3 -> L.t("At the stop sign"); else -> "" } else "",
+                landmark = if (d <= 500) when { lm > 0 -> L.t("At the {0} traffic light", lm); lm == -1 -> L.t("At the stop sign"); else -> "" } else "",
             )
             // only publish a new turn card when something a driver can see changed (about 3 m of distance), so the screen is not redrawn four times a second for nothing
             val ot = turn
@@ -7809,7 +7809,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // smarter voice: junction numbers, sign destinations and the next move when it follows quickly
             val phrase0 = if (arriving) word else smartPhrase(cur, nxt, word, tail)
             // "At the traffic lights, turn right onto Smith Street" in place of the distance, when the turn is at the lights
-            val lmPhrase = when (lm) { 1 -> L.t("At the traffic lights, {0}", phrase0); 2 -> L.t("At the second set of lights, {0}", phrase0); 3 -> L.t("At the stop sign, {0}", phrase0); else -> "" }
+            val lmPhrase = when { lm > 0 -> L.t("At the {0} traffic light, {1}", lm, phrase0); lm == -1 -> L.t("At the stop sign, {0}", phrase0); else -> "" }
             val phrase = phrase0
             // on roads you drive a lot the early heads-ups are skipped and the main one comes a little later
             val familiar = prefs.b(PreferenceKeys.SMARTVOICE, true) && onRoad.isNotBlank() && (roadFam[onRoad] ?: 0) >= 6
@@ -8175,24 +8175,15 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             m.contains("MOTORWAY") || m.contains("FREEWAY") || m.contains("HIGHWAY") || m.startsWith("KEEP") || m == "STRAIGHT" || m == "FOLLOW" ||
             m.contains("FERRY") || m.contains("PARALLEL") || m.contains("MAIN_ROAD")) return 0
         val offs = if (lightRoute === r) lightOffs else DoubleArray(0)
-        // the sets of lights from here to the turn (lights within 60 m of each other are one junction)
-        var sets = 0; var last = -1e9
-        for (o in offs) {
-            if (o <= progress + 5.0) continue
-            if (o > cur.off + 25.0) break
-            if (o - last > 60.0) sets++
-            last = o
-        }
-        val atTurn = sets > 0 && last >= cur.off - 35.0
-        return when {
-            atTurn && sets == 1 -> 1
-            atTurn && sets == 2 -> 2
-            sets > 0 -> 0
-            // none found from OpenStreetMap here: Mapbox's own marks, when it shows lights at the turn and none on the way to it
-            cur.lights && cur.lightsBefore == 0 -> 1
-            cur.stopSign && cur.lightsBefore == 0 -> 3
-            else -> 0
-        }
+        // Count distinct signal-controlled junctions between the car and this turn.
+        // A set of lights at the actual turn is required; otherwise "Nth signal" could point to a light on a side road.
+        val count = SignalGuidancePolicy.countAtTurn(offs, progress, cur.off)
+        if (count > 0) return count
+        // If route-level signal geometry is unavailable, use the provider's own junction metadata.
+        // Mapbox reports the number of signals before this step; the turn junction itself adds one.
+        if (cur.lights) return (cur.lightsBefore + 1).coerceIn(1, 9)
+        if (cur.stopSign && cur.lightsBefore == 0) return -1
+        return 0
     }
     private var lmKey = ""
     private var lmVal = 0
