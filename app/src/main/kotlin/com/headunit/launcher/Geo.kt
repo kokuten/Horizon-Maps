@@ -428,6 +428,8 @@ object TomTomRest {
     @Volatile var routeType: String = "fastest"
     /** Offer a second, toll-free Orbis route when the quickest route uses toll roads. */
     @Volatile var offerNoToll: Boolean = true
+    /** Last Orbis route traffic payload summary, included in the optional feedback report for diagnosis. */
+    @Volatile var lastRouteTrafficDiagnostic: String = "not yet requested"
     /** Extra settings for an electric car's eco route (empty otherwise): tried first, and dropped if TomTom won't take them. */
     @Volatile var evParams: String = ""
     /** Areas the route must keep out of (clean air zones, a road you asked to avoid): south-west and north-east corners. */
@@ -608,8 +610,26 @@ object TomTomRest {
             throw error
         }
         departApplied = departAtMs > 0L
-        val arr = JSONObject(response).optJSONArray("routes") ?: JSONArray()
+        val responseJson = JSONObject(response)
+        val arr = responseJson.optJSONArray("routes") ?: JSONArray()
         if (arr.length() == 0) throw IOException("TomTom Orbis returned no routes")
+        // Keep only aggregate response metadata: no coordinates, addresses, or API credentials.
+        lastRouteTrafficDiagnostic = (0 until arr.length()).joinToString(" | ") { index ->
+            val routeJson = arr.optJSONObject(index) ?: JSONObject()
+            val summaryJson = routeJson.optJSONObject("summary") ?: JSONObject()
+            val sectionsJson = routeJson.optJSONObject("sections") ?: JSONObject()
+            val trafficJson = sectionsJson.optJSONArray("traffic") ?: JSONArray()
+            var sectionDelay = 0.0
+            val categories = linkedSetOf<String>()
+            for (i in 0 until trafficJson.length()) {
+                val section = trafficJson.optJSONObject(i) ?: continue
+                sectionDelay += section.optDouble("delayDurationInSeconds", 0.0).coerceAtLeast(0.0)
+                section.optString("iconCategory").takeIf { it.isNotBlank() }?.let { categories += it }
+            }
+            "route ${index + 1}: summaryDelay=" +
+                (if (summaryJson.has("trafficDelayDurationInSeconds")) summaryJson.optDouble("trafficDelayDurationInSeconds", 0.0).toString() else "missing") +
+                "s, trafficSections=${trafficJson.length()}, sectionDelay=${sectionDelay}s, categories=${categories.joinToString(",").ifBlank { "none" }}"
+        }
         return (0 until arr.length()).map { parseOrbisV3(arr.getJSONObject(it)) }
     }
 
