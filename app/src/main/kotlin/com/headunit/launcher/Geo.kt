@@ -693,7 +693,11 @@ object TomTomRest {
         val summary = r.optJSONObject("summary") ?: JSONObject()
         val len = summary.optDouble("lengthInMeters", cum.last())
         val time = summary.optDouble("travelDurationInSeconds", 0.0)
-        val delay = summary.optDouble("trafficDelayDurationInSeconds", 0.0)
+        val summaryDelay = summary.optDouble("trafficDelayDurationInSeconds", 0.0)
+        // Some Orbis responses may have no usable route-level delay even though their live traffic sections
+        // contain delays. Keep the route-choice "+N min traffic" label consistent with the map's section data.
+        val sectionDelay = delays.sumOf { it.secs }
+        val delay = if (summaryDelay > 0.0) summaryDelay else sectionDelay
         return Route(pts, cum, steps, len, time, delay, emptyList(), sev).also {
             it.from = "tomtom"; it.freeFlow = max(0.0, time - delay); it.delays = delays
             it.tunnels = tunnelSecs; it.limits = limits; it.toll = (sections.optJSONArray("toll")?.length() ?: 0) > 0

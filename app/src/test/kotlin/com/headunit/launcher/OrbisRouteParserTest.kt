@@ -53,6 +53,25 @@ class OrbisRouteParserTest {
         assertTrue(route.sev.any { it == 2 })
     }
 
+    @Test fun fallsBackToTrafficSectionDelayWhenRouteSummaryDelayIsZero() {
+        val response = JSONObject()
+            .put("legs", JSONArray().put(JSONObject().put("path", JSONObject().put("coordinates", JSONArray()
+                .put(JSONArray().put(139.7000).put(35.6800))
+                .put(JSONArray().put(139.7010).put(35.6810))
+                .put(JSONArray().put(139.7020).put(35.6820))))))
+            .put("sections", JSONObject().put("traffic", JSONArray().put(JSONObject()
+                .put("startPathIndex", 0).put("endPathIndex", 2)
+                .put("delayDurationInSeconds", 240).put("delayMagnitude", "moderate"))))
+            .put("summary", JSONObject().put("lengthInMeters", 300.0)
+                .put("travelDurationInSeconds", 600.0).put("trafficDelayDurationInSeconds", 0.0))
+
+        val route = TomTomRest.parseOrbisV3(response)
+
+        assertEquals(240.0, route.delay, 0.0)
+        assertEquals(240.0, route.delays.sumOf { it.secs }, 0.0)
+        assertEquals(360.0, route.freeFlow, 0.0)
+    }
+
     @Test fun mapsLaneMergeInstructionsToDirectionalManeuvers() {
         val response = JSONObject()
             .put("legs", JSONArray().put(JSONObject().put("path", JSONObject().put("coordinates", JSONArray()
