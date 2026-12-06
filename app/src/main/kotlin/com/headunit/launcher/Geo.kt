@@ -586,7 +586,7 @@ object TomTomRest {
         c.readTimeout = if (quick) 12000 else 25000
         c.setRequestProperty("User-Agent", "HorizonNav/1.0")
         c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("Attributes", "routes.summary, routes.legs, routes.sections")
+        c.setRequestProperty("Attributes", "routes.summary, routes.legs, routes.sections, routes.instructions")
         c.setRequestProperty("Accept-Language", when (L.lang) {
             "ja" -> "ja-JP"; "zh" -> "zh-TW"; "zhhk" -> "zh-HK"; "zhs" -> "zh-CN"
             "en" -> "en-GB"; "de" -> "de-DE"; "fr" -> "fr-FR"; "es", "esar", "esmx" -> "es-ES"
@@ -626,7 +626,7 @@ object TomTomRest {
                 sectionDelay += section.optDouble("delayDurationInSeconds", 0.0).coerceAtLeast(0.0)
                 section.optString("iconCategory").takeIf { it.isNotBlank() }?.let { categories += it }
             }
-            "route ${index + 1}: summaryDelay=" +
+            "route ${index + 1}: instructions=${routeJson.optJSONArray("instructions")?.length() ?: 0}, summaryDelay=" +
                 (if (summaryJson.has("trafficDelayDurationInSeconds")) summaryJson.optDouble("trafficDelayDurationInSeconds", 0.0).toString() else "missing") +
                 "s, trafficSections=${trafficJson.length()}, sectionDelay=${sectionDelay}s, categories=${categories.joinToString(",").ifBlank { "none" }}"
         }
