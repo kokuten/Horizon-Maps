@@ -1221,17 +1221,56 @@ object MapboxRest {
         listOf("locality", "place", "district").firstNotNullOfOrNull { k -> ctx?.optJSONObject(k)?.optString("name")?.takeIf { it.isNotBlank() } }
     } catch (e: Exception) { null }
 
+    /** Last Map Matching result, kept short and safe for the in-app problem report. */
+    @Volatile var speedLimitDiagnostic: String = "not requested"
+
     fun speedLimit(token: String, trail: List<LL>): Double? {
-        if (trail.size < 2) return null
-        val coords = trail.joinToString(";") { String.format(java.util.Locale.US, "%.6f,%.6f", it.lon, it.lat) }
-        val rad = List(trail.size) { "25" }.joinToString(";")
-        val body = get("$API/matching/v5/mapbox/driving/$coords?annotations=maxspeed&overview=false&tidy=true&radiuses=${enc(rad)}&access_token=${enc(token)}", 6000, 8000)
-        val legs = JSONObject(body).optJSONArray("matchings")?.optJSONObject(0)?.optJSONArray("legs") ?: return null
-        val ms = legs.optJSONObject(legs.length() - 1)?.optJSONObject("annotation")?.optJSONArray("maxspeed") ?: return null
-        val last = ms.optJSONObject(ms.length() - 1) ?: return null
-        if (!last.has("speed")) return if (last.optBoolean("none", false)) -1.0 else null
-        val v = last.optDouble("speed", -1.0)
-        if (v <= 0) return null
-        return if (last.optString("unit") == "mph") v * 0.44704 else v / 3.6
+        if (trail.size < 2) {
+            speedLimitDiagnostic = "not requested: waiting for 2 GPS points"
+            return null
+        }
+        return try {
+            val coords = trail.joinToString(";") { String.format(java.util.Locale.US, "%.6f,%.6f", it.lon, it.lat) }
+            val rad = List(trail.size) { "35" }.joinToString(";")
+            val body = get("$API/matching/v5/mapbox/driving/$coords?annotations=maxspeed&overview=false&tidy=true&radiuses=${enc(rad)}&access_token=${enc(token)}", 6000, 8000)
+            val matchings = JSONObject(body).optJSONArray("matchings")
+            val matching = matchings?.optJSONObject(0)
+            if (matching == null) {
+                speedLimitDiagnostic = "no matching road (matchings=0)"
+                return null
+            }
+            val legs = matching.optJSONArray("legs")
+            val leg = legs?.optJSONObject(legs.length() - 1)
+            val annotation = leg?.optJSONObject("annotation")
+            val ms = annotation?.optJSONArray("maxspeed")
+            if (ms == null || ms.length() == 0) {
+                speedLimitDiagnostic = "matched road but maxspeed annotation missing"
+                return null
+            }
+            val last = ms.optJSONObject(ms.length() - 1)
+            if (last == null) {
+                speedLimitDiagnostic = "maxspeed annotation malformed"
+                return null
+            }
+            if (!last.has("speed")) {
+                if (last.optBoolean("none", false)) {
+                    speedLimitDiagnostic = "matched road: explicitly no posted limit"
+                    return -1.0
+                }
+                speedLimitDiagnostic = "matched road: speed value missing"
+                return null
+            }
+            val v = last.optDouble("speed", -1.0)
+            if (v <= 0) {
+                speedLimitDiagnostic = "matched road: invalid speed value"
+                return null
+            }
+            val msValue = if (last.optString("unit") == "mph") v * 0.44704 else v / 3.6
+            speedLimitDiagnostic = "ok: ${"%.1f".format(java.util.Locale.US, msValue * 3.6)} km/h"
+            msValue
+        } catch (e: Exception) {
+            speedLimitDiagnostic = (e.message ?: e.javaClass.simpleName).replace(Regex("https?://\\S+"), "request").take(110)
+            null
+        }
     }
 }
