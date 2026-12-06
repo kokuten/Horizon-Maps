@@ -430,6 +430,8 @@ object TomTomRest {
     @Volatile var offerNoToll: Boolean = true
     /** Last Orbis route traffic payload summary, included in the optional feedback report for diagnosis. */
     @Volatile var lastRouteTrafficDiagnostic: String = "not yet requested"
+    /** Last Orbis route speed-limit payload summary, without route coordinates. */
+    @Volatile var lastRouteSpeedLimitDiagnostic: String = "not yet requested"
     /** Extra settings for an electric car's eco route (empty otherwise): tried first, and dropped if TomTom won't take them. */
     @Volatile var evParams: String = ""
     /** Areas the route must keep out of (clean air zones, a road you asked to avoid): south-west and north-east corners. */
@@ -613,6 +615,30 @@ object TomTomRest {
         val responseJson = JSONObject(response)
         val arr = responseJson.optJSONArray("routes") ?: JSONArray()
         if (arr.length() == 0) throw IOException("TomTom Orbis returned no routes")
+        // Keep only non-location traffic and speed-limit metadata: no coordinates, addresses, or API credentials.
+        lastRouteSpeedLimitDiagnostic = (0 until arr.length()).joinToString(" | ") { index ->
+            val routeJson = arr.optJSONObject(index) ?: JSONObject()
+            val sectionsJson = routeJson.optJSONObject("sections") ?: JSONObject()
+            val speedJson = sectionsJson.optJSONArray("speedLimit") ?: JSONArray()
+            val details = ArrayList<String>()
+            for (i in 0 until speedJson.length()) {
+                val section = speedJson.optJSONObject(i) ?: continue
+                val restrictions = section.optJSONArray("speedRestrictions") ?: JSONArray()
+                val raw = ArrayList<String>()
+                val maximums = ArrayList<Double>()
+                for (j in 0 until restrictions.length()) {
+                    val restriction = restrictions.optJSONObject(j) ?: continue
+                    val type = restriction.optString("type", "missing")
+                    val value = restriction.optDouble("inKilometersPerHour", Double.NaN)
+                    raw += "$type:${if (value.isFinite()) value.toString() + "kmh" else "no-kmh-field"}"
+                    if (type == "maximum" && value.isFinite() && value in 1.0..200.0) maximums += value
+                }
+                val a = section.optInt("startPathIndex", -1)
+                val b = section.optInt("endPathIndex", -1)
+                details += "$a-$b:[${raw.joinToString(",")}]:selected=${maximums.minOrNull() ?: "none"}"
+            }
+            "route ${index + 1}: speedLimitSections=${speedJson.length()}, sections=${details.joinToString(";").ifBlank { "none" }}"
+        }
         // Keep only non-location traffic metadata: no coordinates, addresses, or API credentials.
         lastRouteTrafficDiagnostic = (0 until arr.length()).joinToString(" | ") { index ->
             val routeJson = arr.optJSONObject(index) ?: JSONObject()
