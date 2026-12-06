@@ -545,17 +545,30 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // Orbis v3 has no lane sections. Fetch Mapbox's lane data separately without delaying route calculation.
             if (p == "tomtom" && hasMapbox && rs.any { it.lanes.isEmpty() }) {
                 val targets = rs.toList()
+                laneSupplementDiagnostic = "Lane supplement: requesting Mapbox"
                 searchScope.launch {
                     try {
                         val supplemental = MapboxRest.routes(mbToken, from, to, false, departAtMs, via, headingDeg, true, !mirrored).firstOrNull()
-                        if (supplemental != null && supplemental.lanes.isNotEmpty()) {
+                        if (supplemental == null) {
+                            laneSupplementDiagnostic = "Lane supplement: Mapbox returned no route"
+                        } else if (supplemental.lanes.isEmpty()) {
+                            laneSupplementDiagnostic = "Lane supplement: Mapbox route had no lane sections"
+                        } else {
+                            var mappedCount = 0
+                            var rejectedCount = 0
                             for (target in targets) {
                                 if (target.lanes.isNotEmpty()) continue
                                 val mapped = transferLaneSections(target, supplemental)
-                                if (mapped.isNotEmpty()) withContext(Dispatchers.Main) { target.lanes = mapped }
+                                if (mapped.isNotEmpty()) {
+                                    withContext(Dispatchers.Main) { target.lanes = mapped }
+                                    mappedCount += mapped.size
+                                } else rejectedCount++
                             }
+                            laneSupplementDiagnostic = "Lane supplement: Mapbox " + supplemental.lanes.size + " sections; transferred " + mappedCount + "; no local match on " + rejectedCount + " route(s)"
                         }
-                    } catch (_: Exception) { /* lane guidance remains unavailable; TomTom route guidance continues normally */ }
+                    } catch (e: Exception) {
+                        laneSupplementDiagnostic = "Lane supplement: failed (" + (e.message ?: e.javaClass.simpleName).take(140) + ")"
+                    }
                 }
             }
         }
@@ -662,12 +675,12 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     }
 
     /**
-     * Mapbox Orbis supplement: TomTom Orbis doesn't return lane sections, so ask Mapbox for the same trip in the background.
-     * A lane section is transferred only when the two complete routes match and five points along that section project onto
-     * the TomTom line in order, close to it, and with the same direction. Otherwise it is deliberately omitted.
+     * Mapbox Orbis supplement: TomTom Orbis doesn't return lane sections. Transfer only individual lane sections whose
+     * approach geometry can be projected onto the TomTom route in order, nearby, and in the same direction. The complete
+     * routes may legitimately differ elsewhere (for example, one provider chooses another road after this junction).
      */
     private fun transferLaneSections(target: Route, source: Route): List<LaneSec> {
-        if (target.pts.size < 2 || source.pts.size < 2 || source.lanes.isEmpty() || !sameRoad(target, source)) return emptyList()
+        if (target.pts.size < 2 || source.pts.size < 2 || source.lanes.isEmpty()) return emptyList()
 
         fun project(p: LL): Triple<Double, Double, Double>? {
             var bestDistance = Double.MAX_VALUE
@@ -716,6 +729,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     }
 
     /** True when [b] runs along [a] almost all the way (two services' versions of the same route). */
+    @Volatile private var laneSupplementDiagnostic = "Lane supplement: not requested"
     private fun sameRoad(a: Route, b: Route): Boolean {
         if (a.pts.size < 2 || b.pts.size < 2) return false
         if (abs(a.len - b.len) > 0.06 * max(a.len, b.len)) return false
@@ -2121,6 +2135,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (heatLevel >= 0) appendLine("Heat: ${listOf("cool", "light", "moderate", "severe", "critical", "emergency", "shutdown").getOrElse(heatLevel) { "$heatLevel" }}" + " · cool running: " + prefs.s(PreferenceKeys.CAR_COOL, "off") + (if (coolOn) " (on now)" else ""))
             try { append(SessionWatch.report(ctx)) } catch (e: Exception) { }
             if (laneDiag.isNotBlank()) appendLine(laneDiag)
+            appendLine(laneSupplementDiagnostic)
             if (laneNote.isNotBlank()) appendLine(laneNote)
             // (the report is made on the phone: the car screen's own figures, from the last time Android Auto was on)
             if (CarDiag.screen.isNotBlank() || CarDiag.shift.isNotBlank()) appendLine("Android Auto screen: ${CarDiag.screen} · ${CarDiag.shift}")
@@ -2136,6 +2151,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (lastPlanTiming.isNotBlank()) appendLine("Last route planned in: $lastPlanTiming")
             try { (if (isCar) this@NavEngine else com.headunit.launcher.car.ClusterLink.engine)?.carScreenLine()?.takeIf { it.isNotBlank() }?.let { appendLine("Car screen: $it") } } catch (e: Throwable) { }
             if (limitInfo.isNotBlank()) appendLine("Speed limit last shown: $limitInfo")
+            appendLine(limitLookupDiagnostic)
             appendLine("Mapbox speed-limit lookup: " + MapboxRest.speedLimitDiagnostic)
             try { RouteEnds.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Last routes ended:"); append(it) } } catch (e: Throwable) { }
             try { com.headunit.launcher.car.CarCardLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Car search card closed:"); append(it) } } catch (e: Throwable) { }
@@ -4407,12 +4423,20 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 mbLim = try { MapboxRest.speedLimit(mbToken, trail) } catch (e: Exception) { null }
             }
         }
-        val v = (if (osm == null || mbWay == way) mbLim else null) ?: return osm
-        if (v <= 0.0) return osm
+        val v = (if (osm == null || mbWay == way) mbLim else null) ?: run {
+            limitLookupDiagnostic = "Speed-limit decision: Mapbox had no usable match; using " + if (osm == null) "no limit" else "OpenStreetMap"
+            return osm
+        }
+        if (v <= 0.0) {
+            limitLookupDiagnostic = "Speed-limit decision: Mapbox returned no posted limit; using " + if (osm == null) "no limit" else "OpenStreetMap"
+            return osm
+        }
         limSrc = "Mapbox"
-        return Overpass.Limit(v, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true)
+        limitLookupDiagnostic = "Speed-limit decision: Mapbox " + "%.1f".format(Locale.US, v * 3.6) + " km/h accepted (route=" + routeHere + ", OSM=" + (osm?.let { "%.1f".format(Locale.US, it.ms * 3.6) } ?: "none") + ")"
+        return Overpass.Limit(v, false, osm?.road ?: "", osm?.wayId ?: 0L, osm?.names ?: emptyList(), true, "Mapbox")
     }
     @Volatile private var limSrc = ""
+    @Volatile private var limitLookupDiagnostic = "Speed-limit lookup: not run"
     /** What the speed limit sign last showed and where it came from, for the problem report (no road names or places). */
     private var limitInfo = ""
     private fun noteLimit(ms: Double, src: String, estimated: Boolean) {
@@ -4427,6 +4451,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private fun showLimit(r: Overpass.Limit, at: LL) {
         if (!limitsOn()) return
         val showEst = prefs.b(PreferenceKeys.LIMITEST, false)
+        val source = r.source.ifBlank { limSrc }
         val v = if (r.ms <= 0.0 || (r.estimated && !showEst)) -1.0 else r.ms
         val cur = speedLimit ?: -1.0
         if (abs(v - cur) > 0.3 || (v > 0 && r.estimated != limitEstimated)) {
@@ -4435,9 +4460,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (pendHits < 2) return
             }
             pendHits = 0; pendLimit = -2.0
-            if (v <= 0.0) { speedLimit = null; limitEstimated = false; limitInfo = "none shown (" + limSrc + " has no limit for this road)" }
-            else { speedLimit = v; limitEstimated = r.estimated; noteLimit(v, limSrc, r.estimated) }
+            if (v <= 0.0) { speedLimit = null; limitEstimated = false; limitInfo = "none shown (" + source + " has no limit for this road)" }
+            else { speedLimit = v; limitEstimated = r.estimated; noteLimit(v, source, r.estimated) }
         }
+        if (r.source.isNotBlank()) limitLookupDiagnostic = "Speed-limit display: " + r.source + " value " + "%.1f".format(Locale.US, r.ms * 3.6) + " km/h passed to sign"
         // A successful live road lookup takes ownership from the route sections, so later route gaps won't erase it.
         routeLimitShown = false
         if (v > 0.0) checkLimitChange(v, r.estimated)
