@@ -697,9 +697,17 @@ object TomTomRest {
             val a = sec.optInt("startPathIndex", 0).coerceIn(0, sev.size)
             val b = sec.optInt("endPathIndex", a).coerceIn(0, sev.size)
             val delay = sec.optDouble("delayDurationInSeconds", 0.0)
-            val category = sec.optString("iconCategory")
-            val magnitude = sec.optString("delayMagnitude")
-            val level = when { category == "roadClosed" || magnitude == "major" -> 2; magnitude == "moderate" || category == "jam" -> 1; else -> 0 }
+            val category = sec.optString("iconCategory").lowercase()
+            val magnitude = sec.optString("delayMagnitude").lowercase()
+            // Orbis traffic sections may carry a delay magnitude without a jam icon category.
+            // Reflect those sections in the route strip instead of leaving every segment green.
+            val level = when {
+                category == "roadclosed" || magnitude == "major" -> 2
+                magnitude == "moderate" || magnitude == "minor" || category == "jam" -> 1
+                delay >= 120.0 -> 2
+                delay > 0.0 -> 1
+                else -> 0
+            }
             if (delay > 0 && b > a) delays += DelaySeg(cum[a], cum[b], delay)
             if (level > 0) for (j in a until b) sev[j] = max(sev[j], level)
         }
