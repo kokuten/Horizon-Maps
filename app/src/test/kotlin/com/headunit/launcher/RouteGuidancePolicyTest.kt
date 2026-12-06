@@ -33,3 +33,26 @@ class RouteGuidancePolicyTest {
         )
     }
 }
+
+
+class SignalGuidancePolicyTest {
+    @org.junit.Test fun countsDistinctSignalsBeforeTheTurn() {
+        assertEquals(2, SignalGuidancePolicy.countAtTurn(doubleArrayOf(100.0, 125.0, 220.0), 0.0, 220.0))
+    }
+
+    @org.junit.Test fun groupsMultipleLightsAtOneJunction() {
+        assertEquals(2, SignalGuidancePolicy.countAtTurn(doubleArrayOf(100.0, 130.0, 240.0), 0.0, 240.0))
+    }
+
+    @org.junit.Test fun returnsZeroWhenTurnIsNotAtTheLastSignal() {
+        assertEquals(0, SignalGuidancePolicy.countAtTurn(doubleArrayOf(100.0, 220.0), 0.0, 400.0))
+    }
+
+    @org.junit.Test fun ignoresSignalsAlreadyPassedAndBeyondTheTurn() {
+        assertEquals(1, SignalGuidancePolicy.countAtTurn(doubleArrayOf(20.0, 100.0, 250.0), 50.0, 100.0))
+    }
+
+    @org.junit.Test fun refusesUnreasonablyHighOrdinals() {
+        assertEquals(0, SignalGuidancePolicy.countAtTurn(DoubleArray(10) { it * 100.0 }, 0.0, 900.0))
+    }
+}
