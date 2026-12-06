@@ -1244,13 +1244,19 @@ object MapboxRest {
             val a = route.pts[i]; val b = route.pts[i + 1]
             return LL(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)
         }
-        val samples = ArrayList<Sample>()
+        // Keep the route's actual shape: regular samples alone can cut across tight bends.
+        // Add every meaningful direction change as well as the 35 m spacing points.
+        val offsets = java.util.TreeSet<Double>()
         var off = 0.0
-        while (off < route.len) {
-            samples += Sample(at(off), off)
-            off += 35.0
+        while (off < route.len) { offsets += off; off += 35.0 }
+        offsets += route.len
+        for (i in 1 until route.pts.lastIndex) {
+            val before = Geo.bearing(route.pts[i - 1], route.pts[i])
+            val after = Geo.bearing(route.pts[i], route.pts[i + 1])
+            val turn = kotlin.math.abs((after - before + 540.0) % 360.0 - 180.0)
+            if (turn >= 10.0) offsets += route.cum[i]
         }
-        samples += Sample(route.pts.last(), route.len)
+        val samples = offsets.map { Sample(at(it), it) }
         if (samples.size < 2) return emptyList<LimitSec>() to "route sampling failed"
 
         fun project(p: LL): Triple<Double, Double, Double> {
