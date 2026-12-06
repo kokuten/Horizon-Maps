@@ -1232,7 +1232,7 @@ object MapboxRest {
         return try {
             val coords = trail.joinToString(";") { String.format(java.util.Locale.US, "%.6f,%.6f", it.lon, it.lat) }
             val rad = List(trail.size) { "35" }.joinToString(";")
-            val body = get("$API/matching/v5/mapbox/driving/$coords?annotations=maxspeed&overview=false&tidy=true&radiuses=${enc(rad)}&access_token=${enc(token)}", 6000, 8000)
+            val body = get("$API/matching/v5/mapbox/driving/$coords?annotations=maxspeed&overview=full&tidy=true&radiuses=${enc(rad)}&access_token=${enc(token)}", 6000, 8000)
             val matchings = JSONObject(body).optJSONArray("matchings")
             val matching = matchings?.optJSONObject(0)
             if (matching == null) {
