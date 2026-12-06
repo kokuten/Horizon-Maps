@@ -7797,7 +7797,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 thenStreet = if (thenOn) nxt?.street.orEmpty() else "",
                 ref = cur.ref, thenRef = if (thenOn) nxt?.ref.orEmpty() else "",
                 thenRbIn = if (thenOn) (nxt?.rbIn ?: -1.0) else -1.0, thenRbOut = if (thenOn) (nxt?.rbOut ?: -1.0) else -1.0,
-                landmark = if (d <= 500) when { lm > 0 -> L.t("At the {0} traffic light", lm); lm == -1 -> L.t("At the stop sign"); else -> "" } else "",
+                landmark = if (d <= 500) when { lm == 1 -> L.t("At the next traffic light"); lm > 1 -> L.t("At the {0} traffic light", lm); lm == -1 -> L.t("At the stop sign"); else -> "" } else "",
             )
             // only publish a new turn card when something a driver can see changed (about 3 m of distance), so the screen is not redrawn four times a second for nothing
             val ot = turn
@@ -7810,7 +7810,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // smarter voice: junction numbers, sign destinations and the next move when it follows quickly
             val phrase0 = if (arriving) word else smartPhrase(cur, nxt, word, tail)
             // "At the traffic lights, turn right onto Smith Street" in place of the distance, when the turn is at the lights
-            val lmPhrase = when { lm > 0 -> L.t("At the {0} traffic light, {1}", lm, phrase0); lm == -1 -> L.t("At the stop sign, {0}", phrase0); else -> "" }
+            val lmPhrase = when { lm == 1 -> L.t("At the next traffic light, {0}", phrase0); lm > 1 -> L.t("At the {0} traffic light, {1}", lm, phrase0); lm == -1 -> L.t("At the stop sign, {0}", phrase0); else -> "" }
             val phrase = phrase0
             // on roads you drive a lot the early heads-ups are skipped and the main one comes a little later
             val familiar = prefs.b(PreferenceKeys.SMARTVOICE, true) && onRoad.isNotBlank() && (roadFam[onRoad] ?: 0) >= 6
