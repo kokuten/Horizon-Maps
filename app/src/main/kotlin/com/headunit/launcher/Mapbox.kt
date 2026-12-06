@@ -1221,6 +1221,139 @@ object MapboxRest {
         listOf("locality", "place", "district").firstNotNullOfOrNull { k -> ctx?.optJSONObject(k)?.optString("name")?.takeIf { it.isNotBlank() } }
     } catch (e: Exception) { null }
 
+    /**
+     * Map-match the TomTom route itself (not a route independently chosen by Mapbox) and transfer
+     * Mapbox's per-edge maxspeed annotations back to chainage on that exact TomTom geometry.
+     *
+     * Map Matching accepts at most 100 trace coordinates. Long routes are sampled at 35 m and
+     * split into overlapping requests; the overlap avoids losing the speed section at a boundary.
+     */
+    fun speedLimitSections(token: String, route: Route): Pair<List<LimitSec>, String> {
+        if (route.pts.size < 2 || route.len <= 0.0) return emptyList<LimitSec>() to "route geometry unavailable"
+        data class Sample(val p: LL, val off: Double)
+        fun at(off: Double): LL {
+            var lo = 0
+            var hi = route.cum.lastIndex
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (route.cum[mid] < off) lo = mid + 1 else hi = mid
+            }
+            val i = (lo - 1).coerceIn(0, route.pts.lastIndex - 1)
+            val span = (route.cum[i + 1] - route.cum[i]).coerceAtLeast(0.001)
+            val f = ((off - route.cum[i]) / span).coerceIn(0.0, 1.0)
+            val a = route.pts[i]; val b = route.pts[i + 1]
+            return LL(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)
+        }
+        val samples = ArrayList<Sample>()
+        var off = 0.0
+        while (off < route.len) {
+            samples += Sample(at(off), off)
+            off += 35.0
+        }
+        samples += Sample(route.pts.last(), route.len)
+        if (samples.size < 2) return emptyList<LimitSec>() to "route sampling failed"
+
+        fun project(p: LL): Triple<Double, Double, Double> {
+            var best = Double.MAX_VALUE; var bestOff = 0.0; var bearing = 0.0
+            val cosLat = kotlin.math.cos(Geo.rad(p.lat)).coerceAtLeast(0.01)
+            for (i in 0 until route.pts.lastIndex) {
+                val a = route.pts[i]; val b = route.pts[i + 1]
+                val ax = (a.lon - p.lon) * 111320.0 * cosLat; val ay = (a.lat - p.lat) * 110540.0
+                val bx = (b.lon - p.lon) * 111320.0 * cosLat; val by = (b.lat - p.lat) * 110540.0
+                val dx = bx - ax; val dy = by - ay; val den = dx * dx + dy * dy
+                val f = if (den > 0.01) (-(ax * dx + ay * dy) / den).coerceIn(0.0, 1.0) else 0.0
+                val d = kotlin.math.hypot(ax + dx * f, ay + dy * f)
+                if (d < best) { best = d; bestOff = route.cum[i] + (route.cum[i + 1] - route.cum[i]) * f; bearing = Geo.bearing(a, b) }
+            }
+            return Triple(bestOff, best, bearing)
+        }
+        fun angle(a: Double, b: Double) = kotlin.math.abs((a - b + 540.0) % 360.0 - 180.0)
+        fun decode6(encoded: String): List<LL> {
+            val out = ArrayList<LL>()
+            var index = 0; var lat = 0; var lon = 0
+            fun value(): Int {
+                var result = 0; var shift = 0; var b: Int
+                do {
+                    if (index >= encoded.length || shift > 30) throw IOException("bad Mapbox geometry")
+                    b = encoded[index++].code - 63
+                    result = result or ((b and 0x1f) shl shift); shift += 5
+                } while (b >= 0x20)
+                return if ((result and 1) != 0) (result shr 1).inv() else result shr 1
+            }
+            while (index < encoded.length) {
+                lat += value(); lon += value()
+                out += LL(lat / 1_000_000.0, lon / 1_000_000.0)
+            }
+            return out
+        }
+
+        val mapped = ArrayList<LimitSec>()
+        var requestCount = 0; var matchedEdges = 0; var knownEdges = 0; var knownMetres = 0.0
+        var firstFailure = ""
+        var start = 0
+        while (start < samples.lastIndex) {
+            val end = min(samples.lastIndex, start + 94)
+            val chunk = samples.subList(start, end + 1)
+            try {
+                val coords = chunk.joinToString(";") { String.format(java.util.Locale.US, "%.6f,%.6f", it.p.lon, it.p.lat) }
+                val radiuses = List(chunk.size) { "35" }.joinToString(";")
+                val body = get("$API/matching/v5/mapbox/driving/$coords?annotations=maxspeed&overview=full&geometries=polyline6&tidy=true&radiuses=${enc(radiuses)}&access_token=${enc(token)}", 8000, 15000)
+                requestCount++
+                val matches = JSONObject(body).optJSONArray("matchings")
+                val match = matches?.optJSONObject(0)
+                if (match == null) {
+                    if (firstFailure.isBlank()) firstFailure = "chunk had no matched road"
+                } else {
+                    val geometry = decode6(match.optString("geometry"))
+                    val legs = match.optJSONArray("legs")
+                    val annotations = ArrayList<JSONObject>()
+                    if (legs != null) for (li in 0 until legs.length()) {
+                        val arr = legs.optJSONObject(li)?.optJSONObject("annotation")?.optJSONArray("maxspeed") ?: continue
+                        for (ai in 0 until arr.length()) arr.optJSONObject(ai)?.let { annotations += it }
+                    }
+                    val edgeCount = min(annotations.size, geometry.size - 1)
+                    for (i in 0 until edgeCount) {
+                        val a = geometry[i]; val b = geometry[i + 1]
+                        val mid = LL((a.lat + b.lat) / 2.0, (a.lon + b.lon) / 2.0)
+                        val p = project(mid)
+                        val matchedLength = Geo.dist(a, b)
+                        if (p.second > 40.0 || angle(p.third, Geo.bearing(a, b)) > 35.0) continue
+                        matchedEdges++
+                        val annotation = annotations[i]
+                        if (!annotation.has("speed")) continue
+                        val raw = annotation.optDouble("speed", -1.0)
+                        if (raw <= 0.0) continue
+                        val ms = if (annotation.optString("unit") == "mph") raw * 0.44704 else raw / 3.6
+                        if (ms <= 0.0) continue
+                        val pa = project(a); val pb = project(b)
+                        if (pa.second > 40.0 || pb.second > 40.0 || pb.first <= pa.first) continue
+                        val length = (pb.first - pa.first).coerceAtMost(matchedLength * 1.8 + 15.0)
+                        if (length < 3.0) continue
+                        mapped += LimitSec(pa.first.coerceAtLeast(0.0), (pa.first + length).coerceAtMost(route.len), ms)
+                        knownEdges++; knownMetres += length
+                    }
+                }
+            } catch (e: Exception) {
+                if (firstFailure.isBlank()) firstFailure = (e.message ?: e.javaClass.simpleName).take(90)
+            }
+            if (end == samples.lastIndex) break
+            start = end
+        }
+        val sorted = mapped.sortedBy { it.off }
+        val merged = ArrayList<LimitSec>()
+        for (sec in sorted) {
+            val last = merged.lastOrNull()
+            if (last != null && kotlin.math.abs(last.ms - sec.ms) < 0.05 && sec.off <= last.end + 8.0)
+                merged[merged.lastIndex] = LimitSec(last.off, max(last.end, sec.end), last.ms)
+            else if (last == null || sec.off >= last.end - 3.0) merged += sec
+        }
+        val covered = merged.sumOf { (it.end - it.off).coerceAtLeast(0.0) }.coerceAtMost(route.len)
+        val pct = (covered / route.len * 100.0).toInt()
+        val note = "Mapbox route matching: $requestCount request(s); known $knownEdges edge(s); coverage $pct% (${covered.toInt()}/${route.len.toInt()} m)" +
+            (if (firstFailure.isNotBlank()) "; note: $firstFailure" else "")
+        return merged to note
+    }
+
     /** Last Map Matching result, kept short and safe for the in-app problem report. */
     @Volatile var speedLimitDiagnostic: String = "not requested"
 
