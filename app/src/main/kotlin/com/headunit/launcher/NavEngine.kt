@@ -542,70 +542,61 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         routesFromInner(p, from, to, alternatives, departAtMs, via, headingDeg, quick).also { rs ->
             for (r in rs) r.from = p
             if (Vehicle.lorry) for (r in rs) r.lorry = if (p == "mapbox") "partial" else "full"
-            // Orbis v3 has no lane sections. When Mapbox is selected for speed limits,
-            // supplement each TomTom alternative from the closest matching Mapbox alternative.
-            // Request Mapbox alternatives too: comparing every target only with Mapbox's fastest
-            // route misses speed-limit and lane sections when the providers choose different roads.
+            // Orbis v3 has no lane sections. Lane guidance is supplemented from Mapbox route alternatives.
+            // Speed limits are looked up independently against each TomTom route's own geometry.
             val mapboxLimitsSelected = limitPick() == "mapbox"
-            if (p == "tomtom" && hasMapbox && rs.any { it.lanes.isEmpty() || mapboxLimitsSelected }) {
-                val targets = rs.toList()
+            val targets = rs.toList()
+            if (p == "tomtom" && hasMapbox && targets.any { it.lanes.isEmpty() }) {
                 laneSupplementDiagnostic = "Lane supplement: requesting Mapbox alternatives"
-                if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: requesting alternatives"
                 searchScope.launch {
                     try {
                         val supplements = MapboxRest.routes(mbToken, from, to, true, departAtMs, via, headingDeg, true, !mirrored)
                         if (supplements.isEmpty()) {
                             laneSupplementDiagnostic = "Lane supplement: Mapbox returned no route"
-                            if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: no supplemental route"
                         } else {
                             var mappedLaneSections = 0
-                            var laneRejectedRoutes = 0
-                            var mappedLimitSections = 0
-                            var limitRejectedRoutes = 0
-                            val laneMatches = ArrayList<String>()
-                            val limitMatches = ArrayList<String>()
+                            var rejectedRoutes = 0
+                            val matches = ArrayList<String>()
                             for ((targetIndex, target) in targets.withIndex()) {
                                 if (target.lanes.isEmpty()) {
-                                    val laneChoices = supplements.mapIndexed { sourceIndex, source ->
+                                    val choices = supplements.mapIndexed { sourceIndex, source ->
                                         sourceIndex to transferLaneSections(target, source)
                                     }
-                                    val bestLane = laneChoices.maxByOrNull { (_, sections) ->
+                                    val best = choices.maxByOrNull { (_, sections) ->
                                         sections.sumOf { (it.end - it.off).coerceAtLeast(0.0) } * 1000.0 + sections.size
                                     }
-                                    val mapped = bestLane?.second.orEmpty()
+                                    val mapped = best?.second.orEmpty()
                                     if (mapped.isNotEmpty()) {
                                         withContext(Dispatchers.Main) { target.lanes = mapped }
                                         mappedLaneSections += mapped.size
-                                        laneMatches += "T${targetIndex + 1}->M${(bestLane!!.first + 1)}"
-                                    } else laneRejectedRoutes++
-                                }
-                                if (mapboxLimitsSelected) {
-                                    val limitChoices = supplements.mapIndexed { sourceIndex, source ->
-                                        sourceIndex to transferLimitSections(target, source)
-                                    }
-                                    val bestLimit = limitChoices.maxByOrNull { (_, sections) ->
-                                        sections.sumOf { (it.end - it.off).coerceAtLeast(0.0) } * 1000.0 + sections.size
-                                    }
-                                    val mapped = bestLimit?.second.orEmpty()
-                                    withContext(Dispatchers.Main) {
-                                        target.limits = mapped
-                                        target.limitSource = "mapbox"
-                                    }
-                                    if (mapped.isNotEmpty()) {
-                                        mappedLimitSections += mapped.size
-                                        limitMatches += "T${targetIndex + 1}->M${(bestLimit!!.first + 1)}"
-                                    } else limitRejectedRoutes++
+                                        matches += "T${targetIndex + 1}->M${(best!!.first + 1)}"
+                                    } else rejectedRoutes++
                                 }
                             }
-                            laneSupplementDiagnostic = "Lane supplement: Mapbox ${supplements.size} routes; transferred ${mappedLaneSections}; no local match on ${laneRejectedRoutes} route(s)" +
-                                (if (laneMatches.isNotEmpty()) "; " + laneMatches.joinToString(",") else "")
-                            if (mapboxLimitsSelected) speedRouteSupplementDiagnostic =
-                                "Mapbox route limits: ${supplements.sumOf { it.limits.size }} source sections across ${supplements.size} routes; transferred ${mappedLimitSections}; no local match on ${limitRejectedRoutes} route(s)" +
-                                (if (limitMatches.isNotEmpty()) "; " + limitMatches.joinToString(",") else "")
+                            laneSupplementDiagnostic = "Lane supplement: Mapbox ${supplements.size} routes; transferred $mappedLaneSections; no local match on $rejectedRoutes route(s)" +
+                                (if (matches.isNotEmpty()) "; " + matches.joinToString(",") else "")
                         }
                     } catch (e: Exception) {
                         laneSupplementDiagnostic = "Lane supplement: failed (" + (e.message ?: e.javaClass.simpleName).take(140) + ")"
-                        if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: failed (" + (e.message ?: e.javaClass.simpleName).take(110) + ")"
+                    }
+                }
+            }
+            if (p == "tomtom" && hasMapbox && mapboxLimitsSelected) {
+                speedRouteSupplementDiagnostic = "Mapbox route limits: matching TomTom route geometry"
+                searchScope.launch {
+                    for ((index, target) in targets.withIndex()) {
+                        try {
+                            val (sections, diagnostic) = MapboxRest.speedLimitSections(mbToken, target)
+                            withContext(Dispatchers.Main) {
+                                target.limits = sections
+                                target.limitSource = "mapbox"
+                                speedRouteSupplementDiagnostic = "T${index + 1}: $diagnostic" +
+                                    (if (targets.size > 1) " (route ${index + 1}/${targets.size})" else "")
+                            }
+                        } catch (e: Exception) {
+                            speedRouteSupplementDiagnostic = "T${index + 1}: Mapbox route matching failed (" +
+                                (e.message ?: e.javaClass.simpleName).take(100) + ")"
+                        }
                     }
                 }
             }
