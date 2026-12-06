@@ -2527,7 +2527,8 @@ class MapBinding(private val ctx: Context, fast: Boolean = false, res: Float = 1
         signalModels = empty(); signalKept = emptyList()
         if (r.size < 2) return empty()
         if (cellsFor !== r) rebuildCells(r)
-        // only lights that stand on the route's own road (within ~18 m of the line), and at each junction only the first one you reach:
+        // Signals can be mapped at the kerb, some distance from the route centreline. Keep a wider corridor, then group
+        // nearby signals into one junction below so side-road signals don't inflate the spoken ordinal:
         // a junction usually has a light on every arm, but only the one on your approach matters
         val near = signalPts.filter { onRoute(it) }
         if (near.isEmpty()) return empty()
@@ -2541,7 +2542,7 @@ class MapBinding(private val ctx: Context, fast: Boolean = false, res: Float = 1
             val k = cellKey(p.lat, p.lon)
             for (dy in -1..1) for (dx in -1..1) routeCells[k + dy * 1000003L + dx]?.let { segs.addAll(it) }
             val kx = Math.cos(Math.toRadians(p.lat)) * 111320.0; val ky = 110574.0
-            var bd = 18.0; var bo = -1.0; var bi = -1
+            var bd = 35.0; var bo = -1.0; var bi = -1
             for (i in segs) {
                 val ax = (r[i].lon - p.lon) * kx; val ay = (r[i].lat - p.lat) * ky
                 val bx = (r[i + 1].lon - p.lon) * kx; val by = (r[i + 1].lat - p.lat) * ky
