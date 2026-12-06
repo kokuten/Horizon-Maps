@@ -2769,21 +2769,38 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     private var searchJob: kotlinx.coroutines.Job? = null
 
-    /** Puts exact and "starts with" name matches first (nearest first), then the rest with online results ahead of offline ones. */
+    /** Ranks exact name matches first, then uses every part of the query against both the place name and its address. */
     private fun rankResults(q: String, near: LL?, net: List<Place>, extra: List<Place>): List<Place> {
-        val full = q.trim().lowercase()
+        fun normal(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val full = normal(q)
+        val tokens = q.trim().lowercase().split(Regex("\\s+")).map(::normal).filter { it.isNotEmpty() }
         val all = ArrayList<Pair<Place, Int>>()
         net.forEachIndexed { i, p -> all += p to i }
         // (a GPX track is always kept, even where a search result sits near its start)
         extra.forEachIndexed { i, p -> if (p.web.startsWith("gpx:") || all.none { it.first.name.equals(p.name, true) && Geo.dist(it.first.pos, p.pos) < 300 || Geo.dist(it.first.pos, p.pos) < 40 || it.first.sameAddress(p) }) all += p to (1000 + i) }
-        fun strong(p: Place) = p.name.lowercase().let { it == full || it.startsWith(full) }
         fun d(p: Place) = if (near != null) Geo.dist(near, p.pos) else 0.0
-        val top = all.filter { strong(it.first) }.sortedBy { d(it.first) }
-        // the others in the search service's order, but a far-away one gives way to a few nearer ones: a city 700 km off used to
-        // come before the street or shop down the road (TheDMAl #327). Gently, so a place asked for by its town still comes first
+        fun score(p: Place): Int {
+            val name = normal(p.name)
+            val address = normal(p.sub)
+            var points = 0
+            for (token in tokens) {
+                points += when {
+                    name.contains(token) -> 100
+                    address.contains(token) -> 40
+                    else -> 0
+                }
+            }
+            // A query such as "くら寿司 桑名" should favour a result whose name contains both parts,
+            // rather than a generic "くら寿司" result whose address happens to be elsewhere.
+            if (full.length >= 2 && name.contains(full)) points += 500
+            if (full.isNotEmpty() && (name == full || name.startsWith(full))) points += 1000
+            return points
+        }
+        // the others in the search service's order, but a far-away one gives way to a few nearer ones
         fun farBy(p: Place): Int { val km = d(p) / 1000.0; return when { near == null || km < 30 -> 0; km < 150 -> 3; km < 500 -> 6; else -> 10 } }
-        val rest = all.filter { !strong(it.first) }.sortedBy { if (it.second < 1000) it.second + farBy(it.first) else it.second }
-        return (top + rest).map { it.first }.take(15)
+        val ranked = all.sortedWith(compareByDescending<Pair<Place, Int>> { score(it.first) }
+            .thenBy { if (score(it.first) >= 1000) d(it.first) else if (it.second < 1000) it.second + farBy(it.first) else it.second })
+        return ranked.map { it.first }.take(15)
     }
 
     /**
