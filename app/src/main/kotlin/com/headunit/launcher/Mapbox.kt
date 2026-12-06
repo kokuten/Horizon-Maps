@@ -1257,7 +1257,15 @@ object MapboxRest {
                     speedLimitDiagnostic = "matched road: explicitly no posted limit"
                     return -1.0
                 }
-                speedLimitDiagnostic = "matched road: speed value missing"
+                if (last.optBoolean("unknown", false)) {
+                    val known = (0 until ms.length()).count { i ->
+                        val item = ms.optJSONObject(i)
+                        item != null && item.has("speed") && item.optDouble("speed", -1.0) > 0.0
+                    }
+                    speedLimitDiagnostic = "matched road: current segment maxspeed unknown (known segments in trace=$known/${ms.length()})"
+                    return null
+                }
+                speedLimitDiagnostic = "matched road: maxspeed value absent (not marked none/unknown)"
                 return null
             }
             val v = last.optDouble("speed", -1.0)
