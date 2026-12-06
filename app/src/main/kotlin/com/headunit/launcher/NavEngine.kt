@@ -542,6 +542,22 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         routesFromInner(p, from, to, alternatives, departAtMs, via, headingDeg, quick).also { rs ->
             for (r in rs) r.from = p
             if (Vehicle.lorry) for (r in rs) r.lorry = if (p == "mapbox") "partial" else "full"
+            // Orbis v3 has no lane sections. Fetch Mapbox's lane data separately without delaying route calculation.
+            if (p == "tomtom" && hasMapbox && rs.any { it.lanes.isEmpty() }) {
+                val targets = rs.toList()
+                searchScope.launch {
+                    try {
+                        val supplemental = MapboxRest.routes(mbToken, from, to, false, departAtMs, via, headingDeg, true, !mirrored).firstOrNull()
+                        if (supplemental != null && supplemental.lanes.isNotEmpty()) {
+                            for (target in targets) {
+                                if (target.lanes.isNotEmpty()) continue
+                                val mapped = transferLaneSections(target, supplemental)
+                                if (mapped.isNotEmpty()) withContext(Dispatchers.Main) { target.lanes = mapped }
+                            }
+                        }
+                    } catch (_: Exception) { /* lane guidance remains unavailable; TomTom route guidance continues normally */ }
+                }
+            }
         }
 
     private fun routesFromInner(p: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean): List<Route> =
@@ -643,6 +659,60 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             lastRouteProvider = otherP
             (listOf(best) + mine).take(3)
         } else mine.take(2) + best
+    }
+
+    /**
+     * Mapbox Orbis supplement: TomTom Orbis doesn't return lane sections, so ask Mapbox for the same trip in the background.
+     * A lane section is transferred only when the two complete routes match and five points along that section project onto
+     * the TomTom line in order, close to it, and with the same direction. Otherwise it is deliberately omitted.
+     */
+    private fun transferLaneSections(target: Route, source: Route): List<LaneSec> {
+        if (target.pts.size < 2 || source.pts.size < 2 || source.lanes.isEmpty() || !sameRoad(target, source)) return emptyList()
+
+        fun project(p: LL): Triple<Double, Double, Double>? {
+            var bestDistance = Double.MAX_VALUE
+            var bestOffset = 0.0
+            var bestBearing = 0.0
+            val cosLat = kotlin.math.cos(Geo.rad(p.lat)).coerceAtLeast(0.01)
+            for (i in 0 until target.pts.lastIndex) {
+                val a = target.pts[i]; val b = target.pts[i + 1]
+                val ax = (a.lon - p.lon) * 111320.0 * cosLat
+                val ay = (a.lat - p.lat) * 110540.0
+                val bx = (b.lon - p.lon) * 111320.0 * cosLat
+                val by = (b.lat - p.lat) * 110540.0
+                val dx = bx - ax; val dy = by - ay
+                val den = dx * dx + dy * dy
+                val t = if (den > 0.01) (-(ax * dx + ay * dy) / den).coerceIn(0.0, 1.0) else 0.0
+                val x = ax + dx * t; val y = ay + dy * t
+                val distance = kotlin.math.hypot(x, y)
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    bestOffset = target.cum[i] + (target.cum[i + 1] - target.cum[i]) * t
+                    bestBearing = Geo.bearing(a, b)
+                }
+            }
+            return if (bestDistance.isFinite()) Triple(bestOffset, bestDistance, bestBearing) else null
+        }
+
+        fun angleDiff(a: Double, b: Double): Double = abs((a - b + 540.0) % 360.0 - 180.0)
+        val out = ArrayList<LaneSec>()
+        for (sec in source.lanes) {
+            if (sec.lanes.size < 2 || sec.end <= sec.off) continue
+            val fractions = listOf(0.0, 0.25, 0.5, 0.75, 1.0)
+            val projected = fractions.mapNotNull { fraction ->
+                val sample = pointAt(source, sec.off + (sec.end - sec.off) * fraction).first
+                project(sample)
+            }
+            if (projected.size != fractions.size) continue
+            if (projected.any { it.second > 25.0 || angleDiff(it.third, pointAt(source, sec.off + (sec.end - sec.off) * fractions[projected.indexOf(it)]).second) > 30.0 }) continue
+            val offsets = projected.map { it.first }
+            if (offsets.zipWithNext().any { (a, b) -> b <= a + 1.0 }) continue
+            val start = offsets.first()
+            val end = offsets.last()
+            if (end - start < 5.0 || end > target.len + 5.0) continue
+            out += LaneSec(start.coerceAtLeast(0.0), end.coerceAtMost(target.len), sec.lanes)
+        }
+        return out.sortedBy { it.off }
     }
 
     /** True when [b] runs along [a] almost all the way (two services' versions of the same route). */
