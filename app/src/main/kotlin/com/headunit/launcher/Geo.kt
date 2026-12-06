@@ -426,6 +426,8 @@ object TomTomRest {
     /** Route preferences applied to every classic routing request: avoid=tollRoads|motorways|ferries|unpavedRoads. */
     @Volatile var avoid: List<String> = emptyList()
     @Volatile var routeType: String = "fastest"
+    /** Offer a second, toll-free Orbis route when the quickest route uses toll roads. */
+    @Volatile var offerNoToll: Boolean = true
     /** Extra settings for an electric car's eco route (empty otherwise): tried first, and dropped if TomTom won't take them. */
     @Volatile var evParams: String = ""
     /** Areas the route must keep out of (clean air zones, a road you asked to avoid): south-west and north-east corners. */
@@ -496,19 +498,30 @@ object TomTomRest {
     fun routes(key: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long = 0L, via: List<LL> = emptyList(), headingDeg: Double = -1.0, quick: Boolean = false): List<Route> {
         val rects = avoidRects
         avoidDropped = false
-        if (rects.isEmpty()) return routesWith(key, from, to, alternatives, departAtMs, via, headingDeg, quick, null)
-        return try { routesWith(key, from, to, alternatives, departAtMs, via, headingDeg, quick, avoidBody(rects)) }
+        val avoidJson = if (rects.isEmpty()) null else avoidBody(rects)
+        val primary = try { routesWith(key, from, to, alternatives, departAtMs, via, headingDeg, quick, avoidJson) }
         catch (e: IOException) {
             val m = e.message ?: ""
             // no way round the areas (or the request was refused): route normally and say so
-            if (m == "no signal" || m.startsWith("too many") || m.startsWith("TomTom didn't accept") || m.startsWith("This TomTom key")) throw e
-            val r = routesWith(key, from, to, alternatives, departAtMs, via, headingDeg, quick, null)
+            if (avoidJson == null || m == "no signal" || m.startsWith("too many") || m.startsWith("TomTom didn't accept") || m.startsWith("This TomTom key")) throw e
             avoidDropped = true
-            r
+            routesWith(key, from, to, alternatives, departAtMs, via, headingDeg, quick, null)
         }
+        val avoidTollsAlready = avoid.any { it.equals("tollRoads", true) || it.equals("toll_roads", true) }
+        if (quick || !offerNoToll || avoidTollsAlready || primary.isEmpty() || !primary.first().toll) return primary
+        return try {
+            val tollFree = routesWith(key, from, to, false, departAtMs, via, headingDeg, quick, avoidJson, setOf("tollRoads")).firstOrNull()
+            val top = primary.first()
+            if (tollFree != null && !tollFree.toll &&
+                (kotlin.math.abs(tollFree.len - top.len) > 0.01 * top.len || kotlin.math.abs(tollFree.time - top.time) > 30.0) &&
+                tollFree.time <= top.time * 2.0 + 900.0) {
+                tollFree.noToll = true
+                (listOf(top, tollFree) + primary.drop(1)).take(3)
+            } else primary
+        } catch (_: Exception) { primary }
     }
 
-    private fun routesWith(key: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean, avoidJson: String?): List<Route> {
+    private fun routesWith(key: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean, avoidJson: String?, extraAvoid: Set<String> = emptySet()): List<Route> {
         val k = URLEncoder.encode(key, "UTF-8")
         val loc = (listOf(from) + via + listOf(to)).joinToString(":") { "${it.lat},${it.lon}" }
         val n = if (alternatives) 2 else 0
@@ -536,7 +549,7 @@ object TomTomRest {
         if (Vehicle.topSpeedMs > 0.0) request.put("vehicleMaxSpeedInKilometersPerHour", Math.round(Vehicle.topSpeedMs * 3.6).toInt().coerceIn(1, 250))
         if (avoid.isNotEmpty()) {
             val mapped = JSONArray()
-            avoid.forEach { value ->
+            (avoid + extraAvoid).distinct().forEach { value ->
                 val v = when (value.lowercase()) {
                     "tollroads", "toll_roads" -> "tollRoads"
                     "motorways" -> "motorways"
