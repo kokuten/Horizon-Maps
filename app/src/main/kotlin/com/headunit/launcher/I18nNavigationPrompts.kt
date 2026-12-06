@@ -84,7 +84,15 @@ object I18nNavigationPrompts {
         "Looking for a way round…" to "ప్రత్యామ్నాయ మార్గం కోసం చూస్తోంది…"
     )
 
+    private val signalPrompts = mapOf(
+        "ja" to listOf(
+            "At the {0} traffic light" to "{0}つ目の信号",
+            "At the {0} traffic light, {1}" to "{0}つ目の信号を{1}"
+        )
+    )
+
     fun rows(code: String): List<Pair<String, String>> = buildList {
+        signalPrompts[code]?.let { addAll(it) }
         arrivals[code]?.let { add("Arrive at {0}" to it) }
         when (code) {
             "ko" -> addAll(incidentPrompts)
