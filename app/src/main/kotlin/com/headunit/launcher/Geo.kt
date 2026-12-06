@@ -613,7 +613,7 @@ object TomTomRest {
         val responseJson = JSONObject(response)
         val arr = responseJson.optJSONArray("routes") ?: JSONArray()
         if (arr.length() == 0) throw IOException("TomTom Orbis returned no routes")
-        // Keep only aggregate response metadata: no coordinates, addresses, or API credentials.
+        // Keep only non-location traffic metadata: no coordinates, addresses, or API credentials.
         lastRouteTrafficDiagnostic = (0 until arr.length()).joinToString(" | ") { index ->
             val routeJson = arr.optJSONObject(index) ?: JSONObject()
             val summaryJson = routeJson.optJSONObject("summary") ?: JSONObject()
@@ -621,14 +621,20 @@ object TomTomRest {
             val trafficJson = sectionsJson.optJSONArray("traffic") ?: JSONArray()
             var sectionDelay = 0.0
             val categories = linkedSetOf<String>()
+            val sectionDetails = ArrayList<String>()
             for (i in 0 until trafficJson.length()) {
                 val section = trafficJson.optJSONObject(i) ?: continue
-                sectionDelay += section.optDouble("delayDurationInSeconds", 0.0).coerceAtLeast(0.0)
-                section.optString("iconCategory").takeIf { it.isNotBlank() }?.let { categories += it }
+                val delay = section.optDouble("delayDurationInSeconds", 0.0).coerceAtLeast(0.0)
+                sectionDelay += delay
+                val category = section.optString("iconCategory", "missing")
+                val magnitude = section.optString("delayMagnitude", "missing")
+                categories += category
+                sectionDetails += "${section.optInt("startPathIndex", -1)}-${section.optInt("endPathIndex", -1)}:${category}/${magnitude}/${delay}s@${section.optDouble("effectiveSpeedInKilometersPerHour", -1.0)}kmh"
             }
-            "route ${index + 1}: instructions=${routeJson.optJSONArray("instructions")?.length() ?: 0}, summaryDelay=" +
+            "route ${index + 1}: traffic=live, instructions=${routeJson.optJSONArray("instructions")?.length() ?: 0}, summaryDelay=" +
                 (if (summaryJson.has("trafficDelayDurationInSeconds")) summaryJson.optDouble("trafficDelayDurationInSeconds", 0.0).toString() else "missing") +
-                "s, trafficSections=${trafficJson.length()}, sectionDelay=${sectionDelay}s, categories=${categories.joinToString(",").ifBlank { "none" }}"
+                "s, summaryTrafficLength=${summaryJson.optDouble("trafficLengthInMeters", -1.0)}m, trafficSections=${trafficJson.length()}, " +
+                "sectionDelay=${sectionDelay}s, categories=${categories.joinToString(",").ifBlank { "none" }}, sections=${sectionDetails.joinToString(";").ifBlank { "none" }}"
         }
         return (0 until arr.length()).map { parseOrbisV3(arr.getJSONObject(it)) }
     }
