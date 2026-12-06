@@ -86,6 +86,8 @@ object I18nNavigationPrompts {
 
     private val signalPrompts = mapOf(
         "ja" to listOf(
+            "At the next traffic light" to "次の信号",
+            "At the next traffic light, {0}" to "次の信号を{0}",
             "At the {0} traffic light" to "{0}つ目の信号",
             "At the {0} traffic light, {1}" to "{0}つ目の信号を{1}"
         )
