@@ -711,22 +711,39 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         val out = ArrayList<LaneSec>()
         for (sec in source.lanes) {
             if (sec.lanes.size < 2 || sec.end <= sec.off) continue
-            val fractions = listOf(0.0, 0.25, 0.5, 0.75, 1.0)
-            val projected = fractions.mapNotNull { fraction ->
-                val sample = pointAt(source, sec.off + (sec.end - sec.off) * fraction).first
-                project(sample)
+            // Don't reject a whole Mapbox lane section just because its far end follows a different road.
+            // Keep each contiguous part that really overlaps the TomTom route in position and direction.
+            val samples = nineLaneSamples()
+            var run = ArrayList<Pair<Int, Double>>()
+            fun keepRun() {
+                if (run.size >= 2) {
+                    val start = run.first().second
+                    val end = run.last().second
+                    if (end - start >= 15.0 && end <= target.len + 5.0) {
+                        out += LaneSec(start.coerceAtLeast(0.0), end.coerceAtMost(target.len), sec.lanes)
+                    }
+                }
+                run = ArrayList()
             }
-            if (projected.size != fractions.size) continue
-            if (projected.any { it.second > 25.0 || angleDiff(it.third, pointAt(source, sec.off + (sec.end - sec.off) * fractions[projected.indexOf(it)]).second) > 30.0 }) continue
-            val offsets = projected.map { it.first }
-            if (offsets.zipWithNext().any { (a, b) -> b <= a + 1.0 }) continue
-            val start = offsets.first()
-            val end = offsets.last()
-            if (end - start < 5.0 || end > target.len + 5.0) continue
-            out += LaneSec(start.coerceAtLeast(0.0), end.coerceAtMost(target.len), sec.lanes)
+            for (i in samples.indices) {
+                val sourceOff = sec.off + (sec.end - sec.off) * samples[i]
+                val sourcePoint = pointAt(source, sourceOff)
+                val match = project(sourcePoint.first)
+                val valid = match != null && match.second <= 25.0 && angleDiff(match.third, sourcePoint.second) <= 30.0
+                if (!valid) {
+                    keepRun()
+                    continue
+                }
+                val targetOff = match!!.first
+                if (run.isNotEmpty() && (i != run.last().first + 1 || targetOff <= run.last().second + 1.0)) keepRun()
+                run += i to targetOff
+            }
+            keepRun()
         }
         return out.sortedBy { it.off }
     }
+
+    private fun nineLaneSamples(): List<Double> = (0..8).map { it / 8.0 }
 
     /** True when [b] runs along [a] almost all the way (two services' versions of the same route). */
     @Volatile private var laneSupplementDiagnostic = "Lane supplement: not requested"
@@ -4415,15 +4432,19 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         if (!useMapbox || !hasMapbox || mbToken.isBlank()) return osm
         val now = System.currentTimeMillis()
         val way = osm?.wayId ?: 0L
-        val stale = now - mbAt > 20_000L || (mbPos?.let { Geo.dist(it, p) > 250.0 } ?: true)
-        if ((way != mbWay || stale) && now - mbAt > 4000L) {
+        val cacheDistance = mbPos?.let { Geo.dist(it, p) } ?: Double.MAX_VALUE
+        // A cached match is only valid near the position that produced it. With no OSM way ID, use a
+        // tighter radius: otherwise a speed limit from a nearby parallel road can stick to this road.
+        val cacheFresh = now - mbAt <= 20_000L && mbWay == way &&
+            cacheDistance <= if (way == 0L) 75.0 else 250.0
+        if (!cacheFresh && now - mbAt > 4000L) {
             val trail = synchronized(mbTrail) { mbTrail.toList() }
             if (trail.size >= 2) {
-                mbAt = now; mbPos = p; mbWay = way
+                mbAt = now; mbPos = p; mbWay = way; mbLim = null
                 mbLim = try { MapboxRest.speedLimit(mbToken, trail) } catch (e: Exception) { null }
             }
         }
-        val v = (if (osm == null || mbWay == way) mbLim else null) ?: run {
+        val v = (if (cacheFresh || (mbPos === p)) mbLim else null) ?: run {
             limitLookupDiagnostic = "Speed-limit decision: Mapbox had no usable match; using " + if (osm == null) "no limit" else "OpenStreetMap"
             return osm
         }
@@ -4623,7 +4644,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                         // looked fine, but you're not on a mapped road (a car park, a new estate): no road name or limit rather than the
                         // last road's
                         noteRoad("", hd)
-                        if (!routeLimitLive()) showLimit(Overpass.Limit(-1.0, true), p.pos)
+                        if (!routeLimitLive() || limitPick() == "mapbox") showLimit(Overpass.Limit(-1.0, true), p.pos)
                     } else {
                         // keep showing the last known limit through a failed lookup; only drop it once it is clearly out of date (10 minutes or 3 km)
                         val okPos = limitOkPos
