@@ -65,8 +65,10 @@ class Route(
     @Volatile var segmentTimes: DoubleArray = DoubleArray(0)
     /** Stretches of the route in tunnels, as (from, to) metres along it (from Mapbox's junction data; empty when not known). */
     @Volatile var tunnels: List<Pair<Double, Double>> = emptyList()
-    /** Posted speed limits along the route from TomTom's road data (empty when the route came without them, e.g. offline). */
+    /** Posted speed limits along the route from the selected route/limit provider. */
     @Volatile var limits: List<LimitSec> = emptyList()
+    /** Provider of [limits] when it differs from [from] (for example Mapbox limits on a TomTom route). */
+    @Volatile var limitSource: String = ""
     /** Incidents on the route that came with it (Mapbox routes carry them; TomTom's are looked up separately). */
     @Volatile var incidents: List<Incident> = emptyList()
     /** Planned for a lorry: "full" (every measurement used: TomTom or offline), "partial" (Mapbox: height, width and weight only),
@@ -96,7 +98,7 @@ class Route(
     /** The same route taking [secs] (no live traffic), with everything else kept. */
     fun withTime(secs: Double): Route {
         val n = Route(pts, cum, steps, len, secs, 0.0, lanes, sev)
-        n.delays = delays; n.segmentTimes = segmentTimes.copyOf(); n.tunnels = tunnels; n.limits = limits; n.incidents = incidents; n.lorry = lorry; n.from = from; n.simpler = simpler
+        n.delays = delays; n.segmentTimes = segmentTimes.copyOf(); n.tunnels = tunnels; n.limits = limits; n.limitSource = limitSource; n.incidents = incidents; n.lorry = lorry; n.from = from; n.simpler = simpler
         n.minorM = minorM; n.mainRoads = mainRoads; n.toll = toll; n.noToll = noToll
         n.baseTime = if (baseTime > 0) baseTime else time
         return n
