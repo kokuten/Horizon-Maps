@@ -289,8 +289,10 @@ internal object PreferenceKeys {
     const val LIMITEST = "limitest"
     /** Show speed limits at all (Settings › Screen & sizes › Speed display); off hides the sign, the over-the-limit warnings and the signs on the map. */
     const val SHOW_LIMITS = "showlimits"
-    /** Where the speed limit sign's figure comes from: "auto" (as before), "mapbox" or "tomtom" (#527, #562). */
+    /** Where the speed limit sign's figure comes from: "mapbox", "tomtom" or "auto". */
     const val LIMIT_SOURCE = "limitsrc"
+    /** One-time migration to prefer Mapbox speed limits in this Japan-focused fork. */
+    const val LIMIT_SOURCE_MAPBOX_MIGRATED = "limitsrc_mapbox_migrated"
     const val LIVECARD = "livecard"
     const val MAPFAST = "mapfast"
     const val MAPSPEED = "mapspeed"
@@ -700,6 +702,12 @@ fun Prefs.migrateToMapbox() {
     if (!b(PreferenceKeys.TT_MAP_FIX, false)) {
         if (s(PreferenceKeys.MAP_STYLE, "") == "tomtom") put(PreferenceKeys.MAP_STYLE, "mapbox")
         put(PreferenceKeys.TT_MAP_FIX, true)
+    }
+    // This fork prefers Mapbox's speed-limit data: TomTom Orbis has returned incorrect limits on known Japanese roads.
+    // Preserve an explicit user choice of TomTom, but migrate the old default ("auto") once.
+    if (!b(PreferenceKeys.LIMIT_SOURCE_MAPBOX_MIGRATED, false)) {
+        if (s(PreferenceKeys.LIMIT_SOURCE, "auto") == "auto") put(PreferenceKeys.LIMIT_SOURCE, "mapbox")
+        put(PreferenceKeys.LIMIT_SOURCE_MAPBOX_MIGRATED, true)
     }
 }
 
