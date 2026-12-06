@@ -586,7 +586,7 @@ object TomTomRest {
         c.readTimeout = if (quick) 12000 else 25000
         c.setRequestProperty("User-Agent", "HorizonNav/1.0")
         c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("Attributes", "routes(summary, legs, sections)")
+        c.setRequestProperty("Attributes", "routes.summary, routes.legs, routes.sections")
         c.setRequestProperty("Accept-Language", when (L.lang) {
             "ja" -> "ja-JP"; "zh" -> "zh-TW"; "zhhk" -> "zh-HK"; "zhs" -> "zh-CN"
             "en" -> "en-GB"; "de" -> "de-DE"; "fr" -> "fr-FR"; "es", "esar", "esmx" -> "es-ES"
