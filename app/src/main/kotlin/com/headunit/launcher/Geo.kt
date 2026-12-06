@@ -53,7 +53,7 @@ class Route(
     val len: Double,
     val time: Double,
     val delay: Double,
-    val lanes: List<LaneSec> = emptyList(),
+    @Volatile var lanes: List<LaneSec> = emptyList(),
     /** Traffic level per route segment (point i to i+1): 0 clear, 1 slow, 2 heavy. */
     val sev: IntArray = IntArray(0),
 ) {
