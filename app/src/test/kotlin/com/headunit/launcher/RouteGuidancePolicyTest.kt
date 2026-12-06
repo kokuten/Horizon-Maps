@@ -55,4 +55,12 @@ class SignalGuidancePolicyTest {
     @org.junit.Test fun refusesUnreasonablyHighOrdinals() {
         assertEquals(0, SignalGuidancePolicy.countAtTurn(DoubleArray(10) { it * 100.0 }, 0.0, 900.0))
     }
+
+    @org.junit.Test fun groupsKerbsideSignalsWithinSeventyMetres() {
+        assertEquals(2, SignalGuidancePolicy.countAtTurn(doubleArrayOf(100.0, 165.0, 260.0), 0.0, 260.0))
+    }
+
+    @org.junit.Test fun acceptsSignalSlightlyFartherFromManeuverPoint() {
+        assertEquals(1, SignalGuidancePolicy.countAtTurn(doubleArrayOf(180.0), 0.0, 225.0))
+    }
 }
