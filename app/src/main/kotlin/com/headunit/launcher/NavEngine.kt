@@ -542,32 +542,47 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         routesFromInner(p, from, to, alternatives, departAtMs, via, headingDeg, quick).also { rs ->
             for (r in rs) r.from = p
             if (Vehicle.lorry) for (r in rs) r.lorry = if (p == "mapbox") "partial" else "full"
-            // Orbis v3 has no lane sections. Fetch Mapbox's lane data separately without delaying route calculation.
-            if (p == "tomtom" && hasMapbox && rs.any { it.lanes.isEmpty() }) {
+            // Orbis v3 has no lane sections. When Mapbox is selected for speed limits, its route annotations
+            // are also transferred onto TomTom geometry for the speedometer and upcoming map signs.
+            val mapboxLimitsSelected = limitPick() == "mapbox"
+            if (p == "tomtom" && hasMapbox && rs.any { it.lanes.isEmpty() || mapboxLimitsSelected }) {
                 val targets = rs.toList()
                 laneSupplementDiagnostic = "Lane supplement: requesting Mapbox"
+                if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: requesting"
                 searchScope.launch {
                     try {
                         val supplemental = MapboxRest.routes(mbToken, from, to, false, departAtMs, via, headingDeg, true, !mirrored).firstOrNull()
                         if (supplemental == null) {
                             laneSupplementDiagnostic = "Lane supplement: Mapbox returned no route"
-                        } else if (supplemental.lanes.isEmpty()) {
-                            laneSupplementDiagnostic = "Lane supplement: Mapbox route had no lane sections"
+                            if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: no supplemental route"
                         } else {
                             var mappedCount = 0
                             var rejectedCount = 0
+                            var limitSections = 0
+                            var limitRejected = 0
                             for (target in targets) {
-                                if (target.lanes.isNotEmpty()) continue
-                                val mapped = transferLaneSections(target, supplemental)
-                                if (mapped.isNotEmpty()) {
-                                    withContext(Dispatchers.Main) { target.lanes = mapped }
-                                    mappedCount += mapped.size
-                                } else rejectedCount++
+                                if (target.lanes.isEmpty()) {
+                                    val mapped = transferLaneSections(target, supplemental)
+                                    if (mapped.isNotEmpty()) {
+                                        withContext(Dispatchers.Main) { target.lanes = mapped }
+                                        mappedCount += mapped.size
+                                    } else rejectedCount++
+                                }
+                                if (mapboxLimitsSelected) {
+                                    val mappedLimits = transferLimitSections(target, supplemental)
+                                    withContext(Dispatchers.Main) {
+                                        target.limits = mappedLimits
+                                        target.limitSource = "mapbox"
+                                    }
+                                    if (mappedLimits.isNotEmpty()) limitSections += mappedLimits.size else limitRejected++
+                                }
                             }
                             laneSupplementDiagnostic = "Lane supplement: Mapbox " + supplemental.lanes.size + " sections; transferred " + mappedCount + "; no local match on " + rejectedCount + " route(s)"
+                            if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: " + supplemental.limits.size + " source sections; transferred " + limitSections + "; no local match on " + limitRejected + " route(s)"
                         }
                     } catch (e: Exception) {
                         laneSupplementDiagnostic = "Lane supplement: failed (" + (e.message ?: e.javaClass.simpleName).take(140) + ")"
+                        if (mapboxLimitsSelected) speedRouteSupplementDiagnostic = "Mapbox route limits: failed (" + (e.message ?: e.javaClass.simpleName).take(110) + ")"
                     }
                 }
             }
@@ -679,6 +694,55 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
      * approach geometry can be projected onto the TomTom route in order, nearby, and in the same direction. The complete
      * routes may legitimately differ elsewhere (for example, one provider chooses another road after this junction).
      */
+    /** Transfer Mapbox maxspeed sections onto another provider's route, keeping only close, same-direction overlaps. */
+    private fun transferLimitSections(target: Route, source: Route): List<LimitSec> {
+        if (target.pts.size < 2 || source.pts.size < 2 || source.limits.isEmpty()) return emptyList()
+        fun project(p: LL): Triple<Double, Double, Double>? {
+            var best = Double.MAX_VALUE; var off = 0.0; var bearing = 0.0
+            val cosLat = kotlin.math.cos(Geo.rad(p.lat)).coerceAtLeast(0.01)
+            for (i in 0 until target.pts.lastIndex) {
+                val a = target.pts[i]; val b = target.pts[i + 1]
+                val ax = (a.lon-p.lon)*111320.0*cosLat; val ay = (a.lat-p.lat)*110540.0
+                val bx = (b.lon-p.lon)*111320.0*cosLat; val by = (b.lat-p.lat)*110540.0
+                val dx=bx-ax; val dy=by-ay; val den=dx*dx+dy*dy
+                val t=if(den>0.01)(-(ax*dx+ay*dy)/den).coerceIn(0.0,1.0) else 0.0
+                val d=hypot(ax+dx*t,ay+dy*t)
+                if(d<best){best=d;off=target.cum[i]+(target.cum[i+1]-target.cum[i])*t;bearing=Geo.bearing(a,b)}
+            }
+            return if(best.isFinite()) Triple(off,best,bearing) else null
+        }
+        fun angleDiff(a:Double,b:Double)=abs((a-b+540.0)%360.0-180.0)
+        val out=ArrayList<LimitSec>()
+        for(sec in source.limits){
+            if(sec.end<=sec.off||sec.ms<=0.0)continue
+            val length=sec.end-sec.off; val count=(length/12.0).toInt().coerceIn(2,40)
+            var start:Double?=null; var end=0.0; var prevIndex=-2; var prevOff=-1.0
+            fun flush(){
+                val a=start
+                if(a!=null&&end-a>=15.0)out+=LimitSec(a.coerceAtLeast(0.0),end.coerceAtMost(target.len),sec.ms)
+                start=null;end=0.0;prevIndex=-2;prevOff=-1.0
+            }
+            for(i in 0..count){
+                val point=pointAt(source,sec.off+length*i/count)
+                val match=project(point.first)
+                val valid=match!=null&&match.second<=25.0&&angleDiff(match.third,point.second)<=30.0
+                if(!valid){flush();continue}
+                val x=match!!.first
+                if(start==null)start=x
+                else if(i!=prevIndex+1||x<=prevOff+1.0||x-prevOff>35.0){flush();start=x}
+                end=x;prevIndex=i;prevOff=x
+            }
+            flush()
+        }
+        val sorted=out.sortedBy{it.off};val merged=ArrayList<LimitSec>()
+        for(sec in sorted){
+            val last=merged.lastOrNull()
+            if(last!=null&&abs(last.ms-sec.ms)<0.05&&sec.off<=last.end+5.0)merged[merged.lastIndex]=LimitSec(last.off,max(last.end,sec.end),last.ms)
+            else if(last==null||sec.off>=last.end-3.0)merged+=sec
+        }
+        return merged
+    }
+
     private fun transferLaneSections(target: Route, source: Route): List<LaneSec> {
         if (target.pts.size < 2 || source.pts.size < 2 || source.lanes.isEmpty()) return emptyList()
 
@@ -747,6 +811,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     /** True when [b] runs along [a] almost all the way (two services' versions of the same route). */
     @Volatile private var laneSupplementDiagnostic = "Lane supplement: not requested"
+    @Volatile private var speedRouteSupplementDiagnostic = "Mapbox route limits: not requested"
     private fun sameRoad(a: Route, b: Route): Boolean {
         if (a.pts.size < 2 || b.pts.size < 2) return false
         if (abs(a.len - b.len) > 0.06 * max(a.len, b.len)) return false
@@ -2153,6 +2218,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             try { append(SessionWatch.report(ctx)) } catch (e: Exception) { }
             if (laneDiag.isNotBlank()) appendLine(laneDiag)
             appendLine(laneSupplementDiagnostic)
+            appendLine(speedRouteSupplementDiagnostic)
             if (laneNote.isNotBlank()) appendLine(laneNote)
             // (the report is made on the phone: the car screen's own figures, from the last time Android Auto was on)
             if (CarDiag.screen.isNotBlank() || CarDiag.shift.isNotBlank()) appendLine("Android Auto screen: ${CarDiag.screen} · ${CarDiag.shift}")
@@ -4405,7 +4471,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     }
 
     /** The limits that came with route [r] are used: on Auto, or when they're from the source picked (an offline route has no other). */
-    private fun routeLimitsWanted(r: Route): Boolean { val pick = limitPick(); return pick == "auto" || r.from.isBlank() || r.from == pick }
+    private fun routeLimitsWanted(r: Route): Boolean {
+        val pick = limitPick()
+        return pick == "auto" || r.from.isBlank() || r.from == pick || r.limitSource == pick
+    }
 
     /** True when an active route must not suppress the separately selected Mapbox road lookup. */
     private fun pickForLimitsOnRoute(routeHere: Boolean): Boolean = routeHere && limitPick() != "mapbox"
