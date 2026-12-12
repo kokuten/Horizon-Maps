@@ -132,12 +132,25 @@ object ExternalLinks {
             return null
         }
         ll(text)?.let { return SharedTarget(it, "Shared location", null) }
-        // Google Maps commonly shares plain text as: postcode, street address, place name.
-        // The address is the reliable anchor: the POI title may be localized differently, or several
-        // businesses may share the same building. Search the address, and keep the shared title only
-        // as the display name; do not require the TomTom title to match it.
+        // Google Maps commonly shares postcode + address + place name, sometimes on one line.
+        // Keep only the postal code and street address in the geocoding query: the trailing POI
+        // name can trigger category/brand matching or make an otherwise valid address fail.
         val lines = text.lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
-        val postcodeFirst = lines.firstOrNull()?.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) } == true
+        val postcode = Regex("〒?\\s*\\d{3}-?\\d{4}")
+        val firstLine = lines.firstOrNull().orEmpty()
+        val postcodeMatch = postcode.find(firstLine)
+        if (postcodeMatch != null) {
+            val postal = postcodeMatch.value.replace(Regex("\\s+"), "")
+            val afterPostcode = firstLine.substring(postcodeMatch.range.last + 1).trim()
+            val addressPattern = Regex("^(.*?(?:丁目)?\\s*\\d+(?:番地?の?\\d+)?(?:[-ー]\\d+)?)")
+            val address = addressPattern.find(afterPostcode)?.groupValues?.get(1)?.trim().orEmpty()
+            if (address.length >= 4) {
+                val sharedName = afterPostcode.removePrefix(address).trim().ifBlank { lines.getOrNull(1).orEmpty() }
+                val query = "$postal $address"
+                return SharedTarget(null, sharedName.ifBlank { address }, query.take(160))
+            }
+        }
+        val postcodeFirst = firstLine.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
         if (postcodeFirst && lines.size >= 2) {
             val address = lines[1]
             val name = lines.getOrNull(2)?.takeIf { it.length >= 2 } ?: address
