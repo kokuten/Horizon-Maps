@@ -701,11 +701,49 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // otherwise just look thin
             TomTomRest.lastSearchError?.let { err -> if (!ttSearchWarned) { ttSearchWarned = true; scope.launch { toast(L.t("TomTom search didn't work: {0}", err.take(160)), 8000) } } }
             if (stale()) { mbFirst?.cancel(true); return emptyList() }
-            // Structured TomTom POI/brand searches are deliberately not merged with Mapbox fuzzy
-            // geocoding: Mapbox can append geographic areas (e.g. Kuwana itself) to POI results.
+            // Structured brand searches can have a Japanese local name in Mapbox even when
+            // TomTom's matching POI is indexed only under its English name. Merge only Mapbox
+            // results whose displayed name actually identifies the requested chain: never let
+            // fuzzy geographic results (e.g. Kuwana itself) leak into a POI search.
             if (!forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) {
-                mbFirst?.cancel(true)
-                return tt ?: emptyList()
+                val brandAliases = when {
+                    listOf("バーガーキング", "burger king", "burgerking").any { q.contains(it, true) } ->
+                        listOf("バーガーキング", "burger king", "burgerking")
+                    listOf("マクドナルド", "マック", "mcdonald").any { q.contains(it, true) } ->
+                        listOf("マクドナルド", "マック", "mcdonald")
+                    listOf("スターバックス", "スタバ", "starbucks").any { q.contains(it, true) } ->
+                        listOf("スターバックス", "スタバ", "starbucks")
+                    listOf("ケンタッキー", "kfc", "kentucky fried chicken").any { q.contains(it, true) } ->
+                        listOf("ケンタッキー", "kfc", "kentucky fried chicken")
+                    else -> emptyList()
+                }
+                if (brandAliases.isEmpty() || mbFirst == null) {
+                    mbFirst?.cancel(true)
+                    return tt ?: emptyList()
+                }
+                val mbEnd = System.currentTimeMillis() + 4_000L
+                while (!mbFirst.isDone && !stale() && System.currentTimeMillis() < mbEnd) {
+                    try { mbFirst.get(200L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    catch (e: java.util.concurrent.TimeoutException) { }
+                    catch (e: Exception) { break }
+                }
+                if (stale()) { mbFirst.cancel(true); return emptyList() }
+                val mb = try { mbFirst.get(1L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    catch (e: Exception) { mbFirst.cancel(true); emptyList() }
+                val out = ArrayList(tt ?: emptyList())
+                for (p in mb) {
+                    if (brandAliases.none { p.name.contains(it, true) }) continue
+                    val same = out.indexOfFirst { Geo.dist(it.pos, p.pos) < 120.0 }
+                    if (same >= 0) {
+                        val oldPlace = out[same]
+                        val oldJapanese = Regex("[ぁ-んァ-ヶ一-龯]").containsMatchIn(oldPlace.name)
+                        val newJapanese = Regex("[ぁ-んァ-ヶ一-龯]").containsMatchIn(p.name)
+                        if (newJapanese && !oldJapanese) out[same] = p
+                    } else {
+                        out += p
+                    }
+                }
+                return out
             }
             val mbJob = mbFirst ?: if (Plus.offered && hasMapbox && (tt?.size ?: 0) < 4) askMapbox() else null
             if (mbJob == null) return tt ?: OsmSearch.geocode(country, q, near)
