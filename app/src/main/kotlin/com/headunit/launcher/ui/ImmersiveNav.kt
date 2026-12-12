@@ -2632,6 +2632,7 @@ private fun ImmResults(engine: NavEngine, q: String, onPicked: () -> Unit) {
                 }
             }
         }
+        }
       }
       GoogleMapsSearchButton(q)
     }
