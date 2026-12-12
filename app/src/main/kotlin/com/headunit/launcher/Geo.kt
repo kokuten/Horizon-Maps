@@ -384,6 +384,7 @@ object TomTomRest {
             body.put("preferences", JSONObject().put("geometry", point))
         }
         val filters = JSONObject().put("types", JSONArray().put("poi"))
+        if (country.equals("JP", true)) filters.put("countryCodesIso2", JSONArray().put("JP"))
         intent.poiType?.let { filters.put("poiTypes", JSONArray().put(it)) }
         intent.brandId?.let { filters.put("poiBrands", JSONArray().put(it)) }
         body.put("filters", filters)
