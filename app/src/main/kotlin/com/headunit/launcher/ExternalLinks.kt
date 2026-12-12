@@ -101,14 +101,15 @@ object ExternalLinks {
             val postcodeIndex = sharedLines.indexOfFirst { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
             val sharedAddress = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
             val sharedName = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null
-            placeRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
-            // Explicit coordinates in the expanded URL are authoritative. Otherwise, the
-            // address supplied alongside the short link must take precedence over a POI-title
-            // query embedded in the expanded URL (which can be a category/name, not a location).
+            // When Google Maps shares a full postal address alongside its URL, geocode that
+            // address instead of using !3d/!4d: those URL coordinates can be a road/access point,
+            // which loses the building's side-of-road information needed by curb-side routing.
             if (sharedAddress != null) {
                 val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
                 return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
             }
+            // Without a shared postal address, retain the exact coordinates supplied by Maps.
+            placeRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
             for (k in listOf("daddr", "destination", "q", "query", "ll", "center")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
