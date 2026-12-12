@@ -95,24 +95,31 @@ object ExternalLinks {
         if (link != null) {
             val u = try { expand(link) } catch (e: Exception) { link }
             val name = Regex("/place/([^/@]+)").find(u)?.groupValues?.get(1)?.let { dec(it).replace('+', ' ') }.orEmpty().ifBlank { before }
-            placeRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), name.ifBlank { "Shared location" }, null) }
+            // Google Maps often shares the short URL first, then the postcode/address/name.
+            // Read the text on BOTH sides of the URL; using substringBefore(link) loses this address.
+            val sharedLines = text.replace(link, "").lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
+            val postcodeIndex = sharedLines.indexOfFirst { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
+            val sharedAddress = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
+            val sharedName = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null
+            placeRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
             for (k in listOf("daddr", "destination", "q", "query", "ll", "center")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
-                if (p != null) return SharedTarget(p, name.ifBlank { "Shared location" }, null)
+                if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
                 if (k != "ll" && k != "center") {
-                    // When Google Maps shares a URL alongside plain text, prefer the address line
-                    // over its opaque URL query/title; the destination label need not match TomTom.
-                    val sharedLines = text.substringBefore(link).lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
-                    val postcodeFirst = sharedLines.firstOrNull()?.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) } == true
-                    if (postcodeFirst && sharedLines.size >= 2) {
-                        val address = sharedLines[1]
-                        return SharedTarget(null, sharedLines.getOrNull(2)?.takeIf { it.length >= 2 } ?: name.ifBlank { address }, address)
+                    // A shared address is a more reliable destination anchor than a localized POI title.
+                    if (sharedAddress != null) {
+                        val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
+                        return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
                     }
                     return SharedTarget(null, name.ifBlank { v }, v)
                 }
             }
-            atRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), name.ifBlank { "Shared location" }, null) }
+            atRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
+            if (sharedAddress != null) {
+                val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
+                return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
+            }
             if (name.isNotBlank()) return SharedTarget(null, name, name)
             if (before.isNotBlank()) return SharedTarget(null, before, before)
             return null
