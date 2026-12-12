@@ -539,11 +539,15 @@ object TomTomRest {
                 "KFC" -> listOf("ケンタッキー", "KFC")
                 else -> listOf(intent.brandQuery)
             }
-            val exact = mergeNearby(brandNames.map { request(null, intent.brandId, it) })
-            if (exact.isNotEmpty()) return exact
-            // If brand metadata is incomplete, search both labels and accept only an exact name match.
+            // Run both identity-based and literal-name searches even when one succeeds:
+            // TomTom can return the English catalogue entry for a brand while omitting its
+            // Japanese-titled local POIs from that same response.
+            val exact = brandNames.map { request(null, intent.brandId, it) }
+            // The title fallback is still strict: only an actual Japanese/English brand-name
+            // match is accepted, never an unrelated restaurant from the same category.
             val labels = brandNames.joinToString("|")
-            return mergeNearby(brandNames.map { request(null, null, it, expectedBrandName = labels) })
+            val named = brandNames.map { request(null, null, it, expectedBrandName = labels) }
+            return mergeNearby(exact + named)
         }
         val type = intent.poiType ?: return emptyList()
         val queryVariants = when (type) {
@@ -555,15 +559,11 @@ object TomTomRest {
             else -> listOf(intent.categoryQuery)
         }.distinct()
         // First use the server-side category filter with both Japanese and English terms.
-        val filtered = mergeNearby(queryVariants.map { request(type, null, it) })
-        if (filtered.isNotEmpty()) return filtered
-        // Retry without the server-side POI type filter, then enforce returned POI type IDs locally.
-        // This keeps language variants while preventing unrelated facilities from leaking in.
-        for (fallbackQuery in queryVariants) {
-            val fallback = request(null, null, fallbackQuery, expectedPoiType = type)
-            if (fallback.isNotEmpty()) return fallback
-        }
-        return emptyList()
+        val filtered = queryVariants.map { request(type, null, it) }
+        // Also run the compatibility path for every language variant, even if the server-side
+        // category filter found something: otherwise one English result can suppress local-name POIs.
+        val fallback = queryVariants.map { request(null, null, it, expectedPoiType = type) }
+        return mergeNearby(filtered + fallback)
     }
 
     /** True when the query is a structured POI/category or chain search, not a free-form address search. */
