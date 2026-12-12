@@ -430,6 +430,8 @@ object TomTomRest {
             try { geocodeIn(key, country, intent.locationQuery, near, searchLang()).firstOrNull()?.pos }
             catch (_: Exception) { null }
         } else null
+        // Never silently substitute the driver's GPS position when an explicit place name could not be resolved.
+        if (intent.locationQuery.isNotBlank() && target == null) return emptyList()
         val center = target ?: near
         val k = URLEncoder.encode(key, "UTF-8")
         val headers = mapOf(
