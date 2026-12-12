@@ -3743,6 +3743,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     /** Where a route to [to] should end: for a house address, the nearest point on the street it's on (see Overpass.nearestOnStreet). */
     private fun streetTarget(to: Place): LL {
+        // Keep the address/building pin, but route to the separate vehicle-access point when supplied.
+        to.routePos?.let { return it }
         if (!hasOnline || to.web.startsWith("gpx:") || to.onStreet) return to.pos
         val street = Overpass.streetOf(to.name) ?: Overpass.streetOf(to.name.substringBefore(',')) ?: return to.pos
         val key = streetKey(to)
@@ -3764,7 +3766,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
      */
     private fun prefetchStreets(list: List<Place>) {
         streetPrefetch?.cancel()
-        val todo = list.filter { !it.onStreet && it.addressKey.isNotEmpty() && !it.web.startsWith("gpx:") && !streetFound.containsKey(streetKey(it)) }.take(2)
+        val todo = list.filter { it.routePos == null && !it.onStreet && it.addressKey.isNotEmpty() && !it.web.startsWith("gpx:") && !streetFound.containsKey(streetKey(it)) }.take(2)
         if (todo.isEmpty() || !hasOnline) return
         streetPrefetch = scope.launch(Dispatchers.IO) {
             delay(700)
@@ -3813,7 +3815,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 // (3 s at most: the lookup could take 10 s or more when the map server was slow, and the route waited for it. If
                 // it's slow, the route goes to the address as found and the lookup finishes by itself in the background)
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                val look = scope.async(Dispatchers.IO) { try { streetTarget(to) } catch (e: Exception) { to.pos } }
+                val look = scope.async(Dispatchers.IO) { try { to.routePos ?: streetTarget(to) } catch (e: Exception) { to.pos } }
                 // (usually already looked up while the search results showed; 1.5 s at most otherwise)
                 val target = kotlinx.coroutines.withTimeoutOrNull(1500L) { look.await() } ?: to.pos
                 val t1 = android.os.SystemClock.elapsedRealtime()
