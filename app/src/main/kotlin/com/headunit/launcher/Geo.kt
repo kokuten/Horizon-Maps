@@ -442,7 +442,7 @@ object TomTomRest {
             "Accept-Language" to "ja,en;q=0.8"
         )
 
-        fun request(type: String, brand: String?, query: String, alternative: Boolean = false): List<Place> {
+        fun request(type: String?, brand: String?, query: String, alternative: Boolean = false): List<Place> {
             val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
             for (radius in radii) {
                 val body = JSONObject().put("query", query).put("maxResults", 30)
@@ -460,7 +460,7 @@ object TomTomRest {
                     body.put("filters", JSONObject().put("types", JSONArray().put("poi")))
                 }
                 val filters = body.getJSONObject("filters")
-                filters.put("poiTypes", JSONArray().put(type))
+                if (!type.isNullOrBlank()) filters.put("poiTypes", JSONArray().put(type))
                 if (country.equals("JP", true)) filters.put("countryCodesIso2", JSONArray().put("JP"))
                 if (!brand.isNullOrBlank()) filters.put("poiBrands", JSONArray().put(brand))
                 val url = "https://api.tomtom.com/maps/orbis/places/discover?key=" + k
@@ -493,8 +493,8 @@ object TomTomRest {
         // Exact chain results always come first. Only when the chain has no result within 100 km do we
         // offer nearby alternatives from its category, clearly marked as alternatives.
         if (!intent.brandId.isNullOrBlank()) {
-            val exact = request(intent.fallbackPoiType ?: intent.poiType ?: "general_eat_and_drink",
-                intent.brandId, intent.brandQuery)
+            // Brand is the decisive filter; avoid excluding locations with another POI subtype.
+            val exact = request(null, intent.brandId, intent.brandQuery)
             if (exact.isNotEmpty()) return exact
             val fallback = intent.fallbackPoiType ?: return emptyList()
             return request(fallback, null, intent.categoryQuery.ifBlank { intent.brandQuery }, alternative = true)
