@@ -2659,7 +2659,7 @@ private fun GoogleMapsSearchButton(query: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Rounded.Map, null, tint = c.accent, modifier = Modifier.size(20.dp))
+        Icon(Icons.Rounded.Search, null, tint = c.accent, modifier = Modifier.size(20.dp))
         Text(L.t("Search in Google Maps"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 9.dp))
     }
