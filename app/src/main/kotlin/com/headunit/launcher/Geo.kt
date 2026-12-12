@@ -437,12 +437,12 @@ object TomTomRest {
         val headers = mapOf(
             "TomTom-Api-Key" to key,
             "TomTom-Api-Version" to "3",
-            "Attributes" to "results(type,title,subtitles,position,poiBrands)",
+            "Attributes" to "results(type,title,subtitles,position,poiTypes,poiBrands,address)",
             "Accept" to "application/json",
             "Accept-Language" to "ja,en;q=0.8"
         )
 
-        fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null): List<Place> {
+        fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null, expectedPoiType: String? = null): List<Place> {
             val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
             for (radius in radii) {
                 val body = JSONObject().put("query", query).put("maxResults", 30)
@@ -479,6 +479,17 @@ object TomTomRest {
                             brands.optJSONObject(it)?.optString("id") == brand
                         }
                         if (!matched) continue
+                    }
+                    // Compatibility fallback: if the server-side POI type filter did not match,
+                    // verify the returned POI type metadata locally instead of dropping every result.
+                    if (!expectedPoiType.isNullOrBlank()) {
+                        val poiTypes = x.optJSONArray("poiTypes")
+                        val typeMatches = poiTypes != null && (0 until poiTypes.length()).any { index ->
+                            val poiType = poiTypes.optJSONObject(index) ?: return@any false
+                            poiType.optString("id") == expectedPoiType ||
+                                poiType.optString("parentId") == expectedPoiType
+                        }
+                        if (!typeMatches) continue
                     }
                     // If the brand catalogue has no matching ID in this region, try the literal brand
                     // name, but never accept a loosely related POI from the same broad food category.
@@ -518,7 +529,25 @@ object TomTomRest {
             // the brand catalogue is incomplete. Do not broaden this to all fast-food/hamburger POIs.
             return request(null, null, intent.brandQuery, expectedBrandName = intent.brandQuery)
         }
-        return request(intent.poiType ?: return emptyList(), null, intent.categoryQuery)
+        val type = intent.poiType ?: return emptyList()
+        val filtered = request(type, null, intent.categoryQuery)
+        if (filtered.isNotEmpty()) return filtered
+        // Retry without the server-side POI type filter, then enforce the returned POI type IDs
+        // locally. This protects against regional catalogue/filter inconsistencies while keeping
+        // unrelated POIs out of category results.
+        val queryFallbacks = when (type) {
+            "cinema" -> listOf("movie theater", "movie theatre")
+            "hamburger_restaurant" -> listOf("hamburger restaurant", "burger")
+            "cafe" -> listOf("coffee shop", "cafe")
+            "public_library" -> listOf("library")
+            "fuel_station" -> listOf("gas station", "petrol station")
+            else -> listOf(intent.categoryQuery)
+        }
+        for (fallbackQuery in queryFallbacks.distinct()) {
+            val fallback = request(null, null, fallbackQuery, expectedPoiType = type)
+            if (fallback.isNotEmpty()) return fallback
+        }
+        return emptyList()
     }
 
     /** True when the query is a structured POI/category or chain search, not a free-form address search. */
