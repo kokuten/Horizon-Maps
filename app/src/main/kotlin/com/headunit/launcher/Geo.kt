@@ -556,15 +556,21 @@ object TomTomRest {
                 "KFC" -> listOf("ケンタッキー", "KFC")
                 else -> listOf(intent.brandQuery)
             }
-            // Run both identity-based and literal-name searches even when one succeeds:
-            // TomTom can return the English catalogue entry for a brand while omitting its
-            // Japanese-titled local POIs from that same response.
-            val exact = brandNames.map { request(null, intent.brandId, it) }
-            // The title fallback is still strict: only an actual Japanese/English brand-name
-            // match is accepted, never an unrelated restaurant from the same category.
+            // Prefer the first successful query, which is Japanese for Japanese UI.
+            // Running every language variant and merging all responses caused English catalogue
+            // entries to appear beside/above the Japanese local POIs.
+            for (name in brandNames) {
+                val exact = request(null, intent.brandId, name)
+                if (exact.isNotEmpty()) return mergeNearby(listOf(exact))
+            }
+            // If brand metadata is incomplete, try literal names in language order, still strictly
+            // checking the returned title/brand metadata to avoid unrelated restaurants.
             val labels = brandNames.joinToString("|")
-            val named = brandNames.map { request(null, null, it, expectedBrandName = labels) }
-            return mergeNearby(exact + named)
+            for (name in brandNames) {
+                val named = request(null, null, name, expectedBrandName = labels)
+                if (named.isNotEmpty()) return mergeNearby(listOf(named))
+            }
+            return emptyList()
         }
         val type = intent.poiType ?: return emptyList()
         val baseQueries = when (type) {
@@ -579,12 +585,19 @@ object TomTomRest {
         val queryVariants = (if (intent.locationQuery.isNotBlank() && target == null)
             baseQueries.map { "$it ${intent.locationQuery}" } + baseQueries
         else baseQueries).distinct()
-        // First use the server-side category filter with both Japanese and English terms.
-        val filtered = queryVariants.map { request(type, null, it) }
-        // Also run the compatibility path for every language variant, even if the server-side
-        // category filter found something: otherwise one English result can suppress local-name POIs.
-        val fallback = queryVariants.map { request(null, null, it, expectedPoiType = type) }
-        return mergeNearby(filtered + fallback)
+        // Try Japanese terms first. Only move to another language if the earlier query had no
+        // results; merging every language's response mixes localized and English catalogue entries.
+        for (query in queryVariants) {
+            val filtered = request(type, null, query)
+            if (filtered.isNotEmpty()) return mergeNearby(listOf(filtered))
+        }
+        // Compatibility path: retry without the server-side POI type filter, preserving the same
+        // Japanese-first language order and validating the returned POI type locally.
+        for (query in queryVariants) {
+            val fallback = request(null, null, query, expectedPoiType = type)
+            if (fallback.isNotEmpty()) return mergeNearby(listOf(fallback))
+        }
+        return emptyList()
     }
 
     /** True when the query is a structured POI/category or chain search, not a free-form address search. */
