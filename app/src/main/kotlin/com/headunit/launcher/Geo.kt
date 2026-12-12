@@ -430,7 +430,7 @@ object TomTomRest {
         val headers = mapOf(
             "TomTom-Api-Key" to key,
             "TomTom-Api-Version" to "3",
-            "Attributes" to "results(title,subtitles,position,poiTypes,poiBrands,distanceInMeters)",
+            "Attributes" to "results",
             "Accept" to "application/json",
             "Accept-Language" to "ja,en;q=0.8"
         )
