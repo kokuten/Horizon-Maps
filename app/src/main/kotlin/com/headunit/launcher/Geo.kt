@@ -439,7 +439,7 @@ object TomTomRest {
             "TomTom-Api-Version" to "3",
             "Attributes" to "results(type,title,subtitles,position,poiTypes,poiBrands,address)",
             "Accept" to "application/json",
-            "Accept-Language" to "ja,en;q=0.8"
+            "Accept-Language" to "ja-JP,ja;q=0.9,en-US;q=0.8"
         )
 
         fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null, expectedPoiType: String? = null): List<Place> {
