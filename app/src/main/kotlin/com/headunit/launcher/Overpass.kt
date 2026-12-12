@@ -107,7 +107,7 @@ object Overpass {
      * often in the middle of the plot, and the route then ended on whichever road was nearest to that, which could be the one
      * behind the house rather than the one it's on. A few seconds at most (it's asked before the route is planned).
      */
-    fun nearestOnStreet(p: LL, street: String, radius: Int = 150): LL? = try {
+    fun nearestOnStreet(p: LL, street: String, radius: Int = 150, approachOffsetM: Double = 0.0): LL? = try {
         val esc = street.replace("\\", "\\\\").replace("\"", "\\\"")
         val els = run("[out:json][timeout:5];way(around:$radius,${p.lat},${p.lon})[\"highway\"][\"name\"=\"$esc\"];out geom;", 2500, 4000, 2)
         val kx = 111320.0 * Math.cos(Math.toRadians(p.lat)); val ky = 110540.0
@@ -124,7 +124,17 @@ object Overpass {
                 if (d < bd) { bd = d; best = LL(p.lat + y / ky, p.lon + x / kx) }
             }
         }
-        best
+        val road = best ?: return@try null
+        // Keep a small offset on the property side of the road centreline. Mapbox's approaches=curb
+        // can then distinguish which side the address is on instead of treating a centreline point as ambiguous.
+        val offset = approachOffsetM.coerceIn(0.0, 5.0)
+        val dx = (p.lon - road.lon) * kx; val dy = (p.lat - road.lat) * ky
+        val distance = Math.hypot(dx, dy)
+        if (offset <= 0.0 || distance < 0.5) road
+        else {
+            val shift = minOf(offset, distance) / distance
+            LL(road.lat + dy * shift / ky, road.lon + dx * shift / kx)
+        }
     } catch (e: Exception) { null }
 
     private const val MPH = 0.44704
