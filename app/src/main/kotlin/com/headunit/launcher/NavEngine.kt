@@ -699,6 +699,12 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // otherwise just look thin
             TomTomRest.lastSearchError?.let { err -> if (!ttSearchWarned) { ttSearchWarned = true; scope.launch { toast(L.t("TomTom search didn't work: {0}", err.take(160)), 8000) } } }
             if (stale()) { mbFirst?.cancel(true); return emptyList() }
+            // Structured TomTom POI/brand searches are deliberately not merged with Mapbox fuzzy
+            // geocoding: Mapbox can append geographic areas (e.g. Kuwana itself) to POI results.
+            if (TomTomRest.isPlacesIntentQuery(q)) {
+                mbFirst?.cancel(true)
+                return tt ?: emptyList()
+            }
             val mbJob = mbFirst ?: if (Plus.offered && hasMapbox && (tt?.size ?: 0) < 4) askMapbox() else null
             if (mbJob == null) return tt ?: OsmSearch.geocode(country, q, near)
             // (Mapbox is given a few seconds more at most: TomTom's results aren't held up for long by a slow answer; and no wait at
