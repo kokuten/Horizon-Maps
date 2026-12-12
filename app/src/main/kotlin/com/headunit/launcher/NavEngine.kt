@@ -2887,6 +2887,16 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (merged.isEmpty() && !typed) toast(if (net == null) L.t("Search failed: weak or no signal") else L.t("No matches. Try adding a town or postcode."), 3500)
                 return@launch
             }
+            // Structured POI/brand searches must stay POI-only: merging offline town names or widening
+            // to a worldwide fuzzy geocoder pollutes results such as "cinema Kuwana" with Kuwana itself.
+            if (TomTomRest.isPlacesIntentQuery(q)) {
+                val net = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, gen = gen) } }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                if (gen != searchGen) return@launch
+                results = net ?: emptyList()
+                if (results.isEmpty()) toast(if (net == null) L.t("Search failed: weak or no signal") else L.t("No matching places found."), 3500)
+                return@launch
+            }
             // the online search and the saved / downloaded places run at the same time, and their results are merged
             val localJob = async { offlineMatches(q, near) }
             val pcJob = postcodeJob(q)
