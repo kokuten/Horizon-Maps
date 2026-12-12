@@ -112,7 +112,7 @@ object ExternalLinks {
         // Prefer the final non-address line in that format; searching the postcode + address + name
         // as one phrase makes POI matching unreliable and can hide a perfectly valid place name.
         val lines = text.lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
-        val postcodeFirst = lines.firstOrNull()?.let { Regex("^(〒?\\\\s*\\\\d{3}-?\\\\d{4}|\\\\d{3}-?\\\\d{4})$").matches(it) } == true
+        val postcodeFirst = lines.firstOrNull()?.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) } == true
         val q = if (postcodeFirst && lines.size >= 3) lines.last()
             else if (lines.size >= 2) lines.first()
             else lines.firstOrNull().orEmpty()
