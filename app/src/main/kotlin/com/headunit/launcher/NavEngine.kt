@@ -294,6 +294,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     var deadReckoningLong by mutableStateOf(false)
     /** Text shared from another app, to be put in the search box. */
     var externalQuery by mutableStateOf<String?>(null)
+    /** The next search is an address supplied by another app, not a typed POI/brand query. */
+    private var externalAddressSearchPending = false
     /** Goes up each time another app hands over a destination (closes the settings screen). */
     var externalTick by mutableIntStateOf(0)
     /** The stops editor is open. */
@@ -677,7 +679,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** Counts searches: each new one makes the one before it stale, so it stops instead of finishing lookups nobody will see. */
     @Volatile private var searchGen = 0L
 
-    private fun netGeocode(country: String, q: String, near: LL?, typed: Boolean = false, gen: Long = -1L): List<Place> {
+    private fun netGeocode(country: String, q: String, near: LL?, typed: Boolean = false, gen: Long = -1L, forceAddressSearch: Boolean = false): List<Place> {
         // (gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale)
         val stale = { gen >= 0 && gen != searchGen }
         // search follows Keys & accounts > Routes, search and traffic > Use (the separate "Search with" setting was folded into
@@ -701,7 +703,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (stale()) { mbFirst?.cancel(true); return emptyList() }
             // Structured TomTom POI/brand searches are deliberately not merged with Mapbox fuzzy
             // geocoding: Mapbox can append geographic areas (e.g. Kuwana itself) to POI results.
-            if (TomTomRest.isPlacesIntentQuery(q)) {
+            if (!forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) {
                 mbFirst?.cancel(true)
                 return tt ?: emptyList()
             }
@@ -2868,6 +2870,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     fun search(q: String, typed: Boolean = false) {
         val gen = ++searchGen
+        val forceAddressSearch = externalAddressSearchPending
+        externalAddressSearchPending = false
         if (q.length < 2) { results = emptyList(); return }
         val near = fix?.pos ?: map.center()
         searchJob?.cancel()
@@ -2895,7 +2899,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
             // Structured POI/brand searches must stay POI-only: merging offline town names or widening
             // to a worldwide fuzzy geocoder pollutes results such as "cinema Kuwana" with Kuwana itself.
-            if (TomTomRest.isPlacesIntentQuery(q)) {
+            if (!forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) {
                 val net = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, gen = gen) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                 if (gen != searchGen) return@launch
@@ -2906,7 +2910,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // the online search and the saved / downloaded places run at the same time, and their results are merged
             val localJob = async { offlineMatches(q, near) }
             val pcJob = postcodeJob(q)
-            val first = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, gen = gen) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+            val first = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, typed = forceAddressSearch || typed, gen = gen, forceAddressSearch = forceAddressSearch) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
             // (the first answer is shown at once when the search is about to be asked again everywhere: that second round used to
             // hold the whole list back, on a voice search in Taiwan it took over five seconds, #584)
             if (first != null && first.isNotEmpty() && widenWanted(first, q, typed)) results = rankResults(q, near, first, emptyList())
@@ -5283,7 +5287,12 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             startRoute(pl)
             try { RouteSync.offerToCar(this, pl) } catch (e: Exception) { }
         }
-        else if (!t.query.isNullOrBlank()) { if (t.addStop && driving()) addStopByQuery(t.query) else externalQuery = t.query }
+        else if (!t.query.isNullOrBlank()) {
+            if (t.addStop && driving()) addStopByQuery(t.query) else {
+                externalAddressSearchPending = true
+                externalQuery = t.query
+            }
+        }
     }
 
     // ---- guidance ----
