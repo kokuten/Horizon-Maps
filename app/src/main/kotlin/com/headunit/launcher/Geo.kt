@@ -369,7 +369,7 @@ object TomTomRest {
         val lower = rest.lowercase()
         val category = when {
             listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre").any { lower.contains(it) } ->
-                Triple("cinema", "映画館", listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre"))
+                Triple("cinema", "cinema", listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre"))
             listOf("ハンバーガー", "hamburger", "burger").any { lower.contains(it) } ->
                 Triple("hamburger_restaurant", "ハンバーガー", listOf("ハンバーガー", "hamburger", "burger"))
             listOf("カフェ", "喫茶店", "coffee shop", "cafe").any { lower.contains(it) } ->
@@ -384,13 +384,13 @@ object TomTomRest {
         }
         val brand = when {
             listOf("バーガーキング", "burger king", "burgerking").any { lower.contains(it) } ->
-                Triple("BURGER_KING", "バーガーキング", "hamburger_restaurant")
+                Triple("BURGER_KING", "Burger King", "hamburger_restaurant")
             listOf("マクドナルド", "マック", "mcdonald").any { lower.contains(it) } ->
-                Triple("MCDONALDS", "マクドナルド", "hamburger_restaurant")
+                Triple("MCDONALDS", "McDonald's", "hamburger_restaurant")
             listOf("スターバックス", "スタバ", "starbucks").any { lower.contains(it) } ->
-                Triple("STARBUCKS", "スターバックス", "cafe")
+                Triple("STARBUCKS", "Starbucks", "cafe")
             listOf("ケンタッキー", "kfc", "kentucky fried chicken").any { lower.contains(it) } ->
-                Triple("KFC", "ケンタッキー", "fast_food")
+                Triple("KFC", "KFC", "fast_food")
             else -> null
         }
         // Remove only recognized subject tokens; what remains is the user's explicit geographic qualifier.
