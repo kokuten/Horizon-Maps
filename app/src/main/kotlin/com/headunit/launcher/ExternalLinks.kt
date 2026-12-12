@@ -100,7 +100,17 @@ object ExternalLinks {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
                 if (p != null) return SharedTarget(p, name.ifBlank { "Shared location" }, null)
-                if (k != "ll" && k != "center") return SharedTarget(null, name.ifBlank { v }, v)
+                if (k != "ll" && k != "center") {
+                    // When Google Maps shares a URL alongside plain text, prefer the address line
+                    // over its opaque URL query/title; the destination label need not match TomTom.
+                    val sharedLines = text.substringBefore(link).lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
+                    val postcodeFirst = sharedLines.firstOrNull()?.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) } == true
+                    if (postcodeFirst && sharedLines.size >= 2) {
+                        val address = sharedLines[1]
+                        return SharedTarget(null, sharedLines.getOrNull(2)?.takeIf { it.length >= 2 } ?: name.ifBlank { address }, address)
+                    }
+                    return SharedTarget(null, name.ifBlank { v }, v)
+                }
             }
             atRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), name.ifBlank { "Shared location" }, null) }
             if (name.isNotBlank()) return SharedTarget(null, name, name)
