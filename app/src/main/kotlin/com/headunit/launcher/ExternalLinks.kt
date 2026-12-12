@@ -108,14 +108,19 @@ object ExternalLinks {
             return null
         }
         ll(text)?.let { return SharedTarget(it, "Shared location", null) }
-        // Google Maps may share plain text in the order: postcode, street address, place name.
-        // Prefer the final non-address line in that format; searching the postcode + address + name
-        // as one phrase makes POI matching unreliable and can hide a perfectly valid place name.
+        // Google Maps commonly shares plain text as: postcode, street address, place name.
+        // The address is the reliable anchor: the POI title may be localized differently, or several
+        // businesses may share the same building. Search the address, and keep the shared title only
+        // as the display name; do not require the TomTom title to match it.
         val lines = text.lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
         val postcodeFirst = lines.firstOrNull()?.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) } == true
-        val q = if (postcodeFirst && lines.size >= 3) lines.last()
-            else if (lines.size >= 2) lines.first()
-            else lines.firstOrNull().orEmpty()
+        if (postcodeFirst && lines.size >= 2) {
+            val address = lines[1]
+            val name = lines.getOrNull(2)?.takeIf { it.length >= 2 } ?: address
+            val query = listOf(lines[0], address).joinToString(" ")
+            return if (address.length >= 2) SharedTarget(null, name, query.take(160)) else null
+        }
+        val q = if (lines.size >= 2) lines.first() else lines.firstOrNull().orEmpty()
         return if (q.length >= 2) SharedTarget(null, q, q.take(120)) else null
     }
 }
