@@ -384,7 +384,7 @@ object TomTomRest {
         }
         val brand = when {
             listOf("バーガーキング", "burger king", "burgerking").any { lower.contains(it) } ->
-                Triple("BURGER_KING", "バーガーキング", "fast_food")
+                Triple("BURGER_KING", "バーガーキング", "hamburger_restaurant")
             listOf("マクドナルド", "マック", "mcdonald").any { lower.contains(it) } ->
                 Triple("MCDONALDS", "マクドナルド", "hamburger_restaurant")
             listOf("スターバックス", "スタバ", "starbucks").any { lower.contains(it) } ->
@@ -442,7 +442,7 @@ object TomTomRest {
             "Accept-Language" to "ja,en;q=0.8"
         )
 
-        fun request(type: String?, brand: String?, query: String, alternative: Boolean = false): List<Place> {
+        fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null): List<Place> {
             val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
             for (radius in radii) {
                 val body = JSONObject().put("query", query).put("maxResults", 30)
@@ -473,10 +473,22 @@ object TomTomRest {
                     val x = arr.optJSONObject(i) ?: continue
                     if (x.optString("type") != "poi") continue
                     // Unknown brand IDs can silently return unfiltered results; verify returned brand metadata.
+                    val brands = x.optJSONArray("poiBrands")
                     if (!brand.isNullOrBlank()) {
-                        val brands = x.optJSONArray("poiBrands") ?: continue
-                        val matched = (0 until brands.length()).any { brands.optJSONObject(it)?.optString("id") == brand }
+                        val matched = brands != null && (0 until brands.length()).any {
+                            brands.optJSONObject(it)?.optString("id") == brand
+                        }
                         if (!matched) continue
+                    }
+                    // If the brand catalogue has no matching ID in this region, try the literal brand
+                    // name, but never accept a loosely related POI from the same broad food category.
+                    if (!expectedBrandName.isNullOrBlank()) {
+                        val title = x.optString("title")
+                        val nameMatches = title.contains(expectedBrandName, ignoreCase = true)
+                        val idMatches = brands != null && (0 until brands.length()).any {
+                            brands.optJSONObject(it)?.optString("id") == intent.brandId
+                        }
+                        if (!nameMatches && !idMatches) continue
                     }
                     val pos = x.optJSONObject("position") ?: continue
                     val coords = pos.optJSONArray("coordinates") ?: continue
@@ -502,8 +514,9 @@ object TomTomRest {
             // Brand is the decisive filter; avoid excluding locations with another POI subtype.
             val exact = request(null, intent.brandId, intent.brandQuery)
             if (exact.isNotEmpty()) return exact
-            val fallback = intent.fallbackPoiType ?: return emptyList()
-            return request(fallback, null, intent.categoryQuery.ifBlank { intent.brandQuery }, alternative = true)
+            // Do a literal brand-name POI search as a compatibility fallback for regions where
+            // the brand catalogue is incomplete. Do not broaden this to all fast-food/hamburger POIs.
+            return request(null, null, intent.brandQuery, expectedBrandName = intent.brandQuery)
         }
         return request(intent.poiType ?: return emptyList(), null, intent.categoryQuery)
     }
@@ -526,11 +539,10 @@ object TomTomRest {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     discoverError = e.message
                 }
-                val lang = searchLang()
-                val first = geocodeIn(key, country, q, near, lang)
-                // Keep the Discover failure visible to NavEngine instead of letting geocodeIn's reset hide it.
+                // Structured POI/brand searches must never fall back to fuzzy geocoding:
+                // that can turn "Burger King Kuwana" into area-name results.
                 if (discoverError != null) lastSearchError = discoverError
-                return if (lang != "en-GB" && first.isEmpty()) geocodeIn(key, country, q, near, "en-GB") else first
+                return emptyList()
             }
         }
         val lang = searchLang()
