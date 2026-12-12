@@ -437,7 +437,7 @@ object TomTomRest {
         val headers = mapOf(
             "TomTom-Api-Key" to key,
             "TomTom-Api-Version" to "3",
-            "Attributes" to "results",
+            "Attributes" to "results(poiBrands)",
             "Accept" to "application/json",
             "Accept-Language" to "ja,en;q=0.8"
         )
@@ -472,6 +472,12 @@ object TomTomRest {
                 for (i in 0 until arr.length()) {
                     val x = arr.optJSONObject(i) ?: continue
                     if (x.optString("type") != "poi") continue
+                    // Unknown brand IDs can silently return unfiltered results; verify returned brand metadata.
+                    if (!brand.isNullOrBlank()) {
+                        val brands = x.optJSONArray("poiBrands") ?: continue
+                        val matched = (0 until brands.length()).any { brands.optJSONObject(it)?.optString("id") == brand }
+                        if (!matched) continue
+                    }
                     val pos = x.optJSONObject("position") ?: continue
                     val coords = pos.optJSONArray("coordinates") ?: continue
                     if (coords.length() < 2) continue
