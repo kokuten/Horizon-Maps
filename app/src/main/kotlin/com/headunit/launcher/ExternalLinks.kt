@@ -142,7 +142,7 @@ object ExternalLinks {
         if (postcodeMatch != null) {
             val postal = postcodeMatch.value.replace(Regex("\\s+"), "")
             val afterPostcode = firstLine.substring(postcodeMatch.range.last + 1).trim()
-            val addressPattern = Regex("^(.*?(?:丁目)?\\s*\\d+(?:番地?の?\\d+)?(?:[-ー]\\d+)?)")
+            val addressPattern = Regex("^(.*?(?:丁目)?\\s*\\d+(?:番地?の?\\d+)?(?:[-‐‑‒–—−ー－]\\s*\\d+)?)")
             val address = addressPattern.find(afterPostcode)?.groupValues?.get(1)?.trim().orEmpty()
             if (address.length >= 4) {
                 val sharedName = afterPostcode.removePrefix(address).trim().ifBlank { lines.getOrNull(1).orEmpty() }
