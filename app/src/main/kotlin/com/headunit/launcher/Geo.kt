@@ -374,7 +374,7 @@ object TomTomRest {
         return PlacesIntent(type, brand)
     }
 
-    private fun discoverPlaces(key: String, q: String, near: LL?): List<Place> {
+    private fun discoverPlaces(key: String, country: String, q: String, near: LL?): List<Place> {
         val intent = placesIntent(q)
         if (intent.poiType == null && intent.brandId == null) return emptyList()
         val body = JSONObject().put("query", q).put("maxResults", 20)
@@ -427,7 +427,7 @@ object TomTomRest {
             if (intent.poiType != null || intent.brandId != null) {
                 try {
                     // A typed POI intent stays type-filtered, avoiding unrelated facilities from fuzzy geocoding.
-                    return discoverPlaces(key, q, near)
+                    return discoverPlaces(key, country, q, near)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     lastSearchError = e.message
