@@ -435,10 +435,10 @@ object TomTomRest {
             "Accept-Language" to "ja,en;q=0.8"
         )
 
-        fun request(type: String, brand: String?, label: String): List<Place> {
+        fun request(type: String, brand: String?, query: String, alternative: Boolean = false): List<Place> {
             val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
             for (radius in radii) {
-                val body = JSONObject().put("query", label).put("maxResults", 30)
+                val body = JSONObject().put("query", query).put("maxResults", 30)
                 if (center != null) {
                     val point = JSONObject().put("type", "point").put("coordinates", JSONArray().put(center.lon).put(center.lat))
                     body.put("origin", point)
@@ -474,8 +474,8 @@ object TomTomRest {
                     val subtitles = x.optJSONArray("subtitles")
                     var sub = if (subtitles == null) "" else (0 until subtitles.length())
                         .map { subtitles.optString(it) }.filter { it.isNotBlank() }.joinToString(", ")
-                    if (label == "類似カテゴリ") sub = listOf("近隣の同ジャンル候補", sub).filter { it.isNotBlank() }.joinToString(" · ")
-                    val place = Place(x.optString("title").ifBlank { label }, sub, LL(lat, lon))
+                    if (alternative) sub = listOf("近隣の同ジャンル候補", sub).filter { it.isNotBlank() }.joinToString(" · ")
+                    val place = Place(x.optString("title").ifBlank { query }, sub, LL(lat, lon))
                     if (out.none { it.name.equals(place.name, true) && Geo.dist(it.pos, place.pos) < 60.0 }) out += place
                 }
                 if (out.isNotEmpty()) return out
@@ -490,7 +490,7 @@ object TomTomRest {
                 intent.brandId, intent.brandQuery)
             if (exact.isNotEmpty()) return exact
             val fallback = intent.fallbackPoiType ?: return emptyList()
-            return request(fallback, null, "類似カテゴリ")
+            return request(fallback, null, intent.categoryQuery.ifBlank { intent.brandQuery }, alternative = true)
         }
         return request(intent.poiType ?: return emptyList(), null, intent.categoryQuery)
     }
