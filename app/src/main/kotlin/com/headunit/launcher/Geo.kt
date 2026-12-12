@@ -351,10 +351,90 @@ object TomTomRest {
         else -> com.headunit.launcher.L.locale.toLanguageTag()
     }
 
-    fun geocode(key: String, country: String, q: String, near: LL?): List<Place> {
+    private data class PlacesIntent(val poiType: String? = null, val brandId: String? = null)
+
+    private fun placesIntent(q: String): PlacesIntent {
+        val s = q.lowercase().replace("　", " ").trim()
+        val type = when {
+            listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre").any { s.contains(it) } -> "cinema"
+            listOf("ハンバーガー", "hamburger", "burger").any { s.contains(it) } -> "hamburger_restaurant"
+            listOf("カフェ", "喫茶店", "coffee shop", "cafe").any { s.contains(it) } -> "cafe"
+            listOf("レストラン", "飲食店", "restaurant").any { s.contains(it) } -> "restaurant"
+            listOf("図書館", "library").any { s.contains(it) } -> "public_library"
+            listOf("ガソリンスタンド", "給油所", "petrol station", "gas station").any { s.contains(it) } -> "fuel_station"
+            else -> null
+        }
+        val brand = when {
+            listOf("バーガーキング", "burger king", "burgerking").any { s.contains(it) } -> "BURGER_KING"
+            listOf("マクドナルド", "マック", "mcdonald").any { s.contains(it) } -> "MCDONALDS"
+            listOf("スターバックス", "スタバ", "starbucks").any { s.contains(it) } -> "STARBUCKS"
+            listOf("ケンタッキー", "kfc", "kentucky fried chicken").any { s.contains(it) } -> "KFC"
+            else -> null
+        }
+        return PlacesIntent(type, brand)
+    }
+
+    private fun discoverPlaces(key: String, q: String, near: LL?): List<Place> {
+        val intent = placesIntent(q)
+        if (intent.poiType == null && intent.brandId == null) return emptyList()
+        val body = JSONObject().put("query", q).put("maxResults", 20)
+        if (near != null) {
+            val point = JSONObject().put("type", "point").put("coordinates", JSONArray().put(near.lon).put(near.lat))
+            body.put("origin", point)
+            body.put("preferences", JSONObject().put("geometry", point))
+        }
+        val filters = JSONObject().put("types", JSONArray().put("poi"))
+        intent.poiType?.let { filters.put("poiTypes", JSONArray().put(it)) }
+        intent.brandId?.let { filters.put("poiBrands", JSONArray().put(it)) }
+        body.put("filters", filters)
+        val k = URLEncoder.encode(key, "UTF-8")
+        val url = "https://api.tomtom.com/maps/orbis/places/discover?key=" + k
+        val headers = mapOf(
+            "TomTom-Api-Key" to key,
+            "TomTom-Api-Version" to "3",
+            "Attributes" to "results",
+            "Accept" to "application/json",
+            "Accept-Language" to "ja,en;q=0.8"
+        )
+        val response = Http.text(url, "POST", body.toString(), "application/json", headers = headers,
+            connectMs = 8000, readMs = 12000, what = "TomTom Places", tomtomPlus = true,
+            errors = { code, responseText -> httpError(code, responseText) })
+        val arr = JSONObject(response).optJSONArray("results") ?: JSONArray()
+        val out = ArrayList<Place>()
+        for (i in 0 until arr.length()) {
+            val x = arr.optJSONObject(i) ?: continue
+            if (x.optString("type") != "poi") continue
+            val pos = x.optJSONObject("position") ?: continue
+            val coords = pos.optJSONArray("coordinates") ?: continue
+            if (coords.length() < 2) continue
+            val lon = coords.optDouble(0, Double.NaN)
+            val lat = coords.optDouble(1, Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            val subtitles = x.optJSONArray("subtitles")
+            val sub = if (subtitles == null) "" else (0 until subtitles.length()).map { subtitles.optString(it) }
+                .filter { it.isNotBlank() }.joinToString(", ")
+            val website = x.optJSONArray("contacts")?.optJSONObject(0)?.optJSONArray("websites")?.optString(0).orEmpty()
+            val place = Place(x.optString("title").ifBlank { q }, sub, LL(lat, lon), website)
+            if (out.none { it.name.equals(place.name, true) && Geo.dist(it.pos, place.pos) < 60.0 }) out += place
+        }
+        return out
+    }
+
+    fun geocode(key: String, country: String, q: String, near: LL?, typed: Boolean = false): List<Place> {
+        if (!typed) {
+            val intent = placesIntent(q)
+            if (intent.poiType != null || intent.brandId != null) {
+                try {
+                    // A typed POI intent stays type-filtered, avoiding unrelated facilities from fuzzy geocoding.
+                    return discoverPlaces(key, q, near)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    lastSearchError = e.message
+                }
+            }
+        }
         val lang = searchLang()
         val first = geocodeIn(key, country, q, near, lang)
-        // (a language TomTom turned down, or nothing found: once more in English, as it always was)
         return if (lang != "en-GB" && first.isEmpty()) geocodeIn(key, country, q, near, "en-GB") else first
     }
 
