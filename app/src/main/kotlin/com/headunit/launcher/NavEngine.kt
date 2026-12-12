@@ -5314,7 +5314,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** Not a rest stop, picnic or play area, lay-by or car park (by its name, for search services that don't say which it is). */
     private val notServices = Regex("apartment|flats|residen|picnic|play|rest ?area|rest stop|lay-?by|toilet|viewpoint|car ?park|parking|rastplatz|parkplatz|aire de repos|aire de pique|area di sosta|área de descanso|rustplaats|parkeerplaats", RegexOption.IGNORE_CASE)
 
-    /** A destination shared from another app: routes straight to coordinates, or puts text in the search box. */
+    /** A destination shared from another app: coordinates route straight away; names and addresses are resolved and routed. */
     fun openShared(t: SharedTarget) {
         externalTick++
         val p = t.pos
@@ -5324,11 +5324,21 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (t.addStop && driving()) { addStop(pl, next = true); return }
             startRoute(pl)
             try { RouteSync.offerToCar(this, pl) } catch (e: Exception) { }
-        }
-        else if (!t.query.isNullOrBlank()) {
-            if (t.addStop && driving()) addStopByQuery(t.query) else {
-                externalAddressSearchPending = true
-                externalQuery = t.query
+        } else if (!t.query.isNullOrBlank()) {
+            // A shared address/name is an explicit destination hand-off, not a request to fill the search box.
+            // Resolve it in the background and start guidance with the best ranked match, like a navigation assistant.
+            scope.launch {
+                val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { emptyList() }
+                val best = matches.firstOrNull()
+                if (best == null) {
+                    toast(L.t("Couldn't find {0}", t.query), 4500)
+                } else if (t.addStop && driving()) {
+                    addStop(best, next = true)
+                } else {
+                    startRoute(best)
+                    try { RouteSync.offerToCar(this@NavEngine, best) } catch (e: Exception) { }
+                }
             }
         }
     }
