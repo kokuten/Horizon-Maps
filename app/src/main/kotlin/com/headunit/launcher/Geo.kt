@@ -408,7 +408,12 @@ object TomTomRest {
             poiType = category?.first ?: brand?.third,
             brandId = brand?.first,
             brandQuery = brand?.second.orEmpty(),
-            categoryQuery = category?.second ?: brand?.second.orEmpty(),
+            categoryQuery = category?.second ?: when (brand?.third) {
+                "hamburger_restaurant" -> "ハンバーガー"
+                "cafe" -> "カフェ"
+                "fast_food" -> "ファストフード"
+                else -> brand?.second.orEmpty()
+            },
             locationQuery = location,
             fallbackPoiType = brand?.third,
         )
