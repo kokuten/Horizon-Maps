@@ -960,7 +960,7 @@ private fun MapScreen(engine: NavEngine, onSettings: () -> Unit) {
                 // (kept below the top of the screen with the keyboard up: the list is up to 420 dp, more than a phone has left over it)
                 val imeDp = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
                 if (q.trim().length >= 2) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = com.headunit.launcher.ScreenFit.UPRIGHT_CARD_W.dp).fillMaxWidth()
-                    .imePadding().padding(start = 16.dp, end = 16.dp, bottom = tripH + 8.dp)
+                    .imePadding().padding(start = 16.dp, end = 16.dp, bottom = tripH + 28.dp)
                     .heightIn(max = (screenH - imeDp - tripH - 56.dp).coerceAtLeast(140.dp))) { ImmResults(engine, q) { q = "" } }
                 val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val sheetBelow = homeSheetUp && !searchFocused
