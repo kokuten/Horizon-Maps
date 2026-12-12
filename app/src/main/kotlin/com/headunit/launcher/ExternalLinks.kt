@@ -142,8 +142,13 @@ object ExternalLinks {
         if (postcodeMatch != null) {
             val postal = postcodeMatch.value.replace(Regex("\\s+"), "")
             val afterPostcode = firstLine.substring(postcodeMatch.range.last + 1).trim()
-            val addressPattern = Regex("^(.*?(?:丁目)?\\s*\\d+(?:番地?の?\\d+)?(?:[-‐‑‒–—−ー－]\\s*\\d+)?)")
-            val address = addressPattern.find(afterPostcode)?.groupValues?.get(1)?.trim().orEmpty()
+            val addressSeparators = "[-‐‑‒–—−ー－]"
+            val japaneseDigits = "[0-9０-９]"
+            // Preserve the complete chome and lot number, e.g. 久保田１丁目５−４７.
+            val chomeAddressPattern = Regex("^(.*?${japaneseDigits}+丁目\\s*${japaneseDigits}+(?:${addressSeparators}\\s*${japaneseDigits}+)?)")
+            val generalAddressPattern = Regex("^(.*?${japaneseDigits}+(?:番地?の?${japaneseDigits}+)?(?:${addressSeparators}\\s*${japaneseDigits}+)?)")
+            val address = (chomeAddressPattern.find(afterPostcode) ?: generalAddressPattern.find(afterPostcode))
+                ?.groupValues?.get(1)?.trim().orEmpty()
             if (address.length >= 4) {
                 val sharedName = afterPostcode.removePrefix(address).trim().ifBlank { lines.getOrNull(1).orEmpty() }
                 val query = "$postal $address"
