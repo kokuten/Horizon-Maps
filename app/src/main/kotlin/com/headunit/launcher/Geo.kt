@@ -443,8 +443,7 @@ object TomTomRest {
             }
             locationResults.minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
         } else null
-        // Do not silently search around the driver when an explicit locality could not be resolved.
-        if (intent.locationQuery.isNotBlank() && target == null) return emptyList()
+        // If the city lookup fails, the POI query below still carries the locality text.
         // If the town label cannot be geocoded, do not silently search around the live GPS.
         // The category queries below will include the original locality text as a fallback.
         val center = target ?: if (intent.locationQuery.isBlank()) near else null
