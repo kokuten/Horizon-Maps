@@ -443,10 +443,9 @@ object TomTomRest {
             }
             locationResults.minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
         } else null
-        // If the city lookup fails, the POI query below still carries the locality text.
-        // If the town label cannot be geocoded, do not silently search around the live GPS.
-        // The category queries below will include the original locality text as a fallback.
-        val center = target ?: if (intent.locationQuery.isBlank()) near else null
+        // If the city lookup fails, keep the search local to the current map/GPS position.
+        // Never issue a worldwide POI query for a locality-qualified search.
+        val center = target ?: near
         val k = URLEncoder.encode(key, "UTF-8")
         val headers = mapOf(
             "TomTom-Api-Key" to key,
@@ -457,7 +456,11 @@ object TomTomRest {
         )
 
         fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null, expectedPoiType: String? = null): List<Place> {
-            val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
+            val radii = when {
+                center == null -> listOf(100000)
+                intent.locationQuery.isNotBlank() && target == null -> listOf(20000)
+                else -> listOf(20000, 50000, 100000)
+            }
             for (radius in radii) {
                 val body = JSONObject().put("query", query).put("maxResults", 30)
                 if (center != null) {
