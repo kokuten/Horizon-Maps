@@ -2914,7 +2914,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             // (the first answer is shown at once when the search is about to be asked again everywhere: that second round used to
             // hold the whole list back, on a voice search in Taiwan it took over five seconds, #584)
             if (first != null && first.isNotEmpty() && widenWanted(first, q, typed)) results = rankResults(q, near, first, emptyList())
-            val net = widenSearch(first, q, near, typed, gen)
+            val net = if (forceAddressSearch) first else widenSearch(first, q, near, typed, gen)
             // the online results are shown straight away if the downloaded lists are still being searched; those are merged in after
             var local = kotlinx.coroutines.withTimeoutOrNull(500L) { localJob.await() }
             if (local == null) {
