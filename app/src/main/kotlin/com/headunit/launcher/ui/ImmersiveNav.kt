@@ -2606,7 +2606,7 @@ private fun ImmResults(engine: NavEngine, q: String, onPicked: () -> Unit) {
         Text(L.t("No matches. Try Google Maps."), color = c.sub, fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp))
       } else {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 420.dp)) {
         if (chainN >= 2) item { SeeAllRow(engine, q.trim(), chainN) { } }
         items(engine.results) { p ->
             Row(Modifier.fillMaxWidth().clickable { kb?.hide(); focus.clearFocus(); onPicked(); engine.openPlace(p) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2643,7 +2643,7 @@ private fun GoogleMapsSearchButton(query: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val c = LocalVw.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(48.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(48.dp).then(Modifier.requiredHeight(48.dp))
             .clip(RoundedCornerShape(24.dp)).background(c.tile).clickable {
                 val encoded = android.net.Uri.encode(query.trim())
                 val mapsIntent = android.content.Intent(android.content.Intent.ACTION_VIEW,
