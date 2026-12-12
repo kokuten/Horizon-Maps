@@ -509,7 +509,7 @@ private fun MapScreen(engine: NavEngine, onSettings: () -> Unit) {
                 if (!tucked && !sheetMode) engine.phoneDest?.let { pd -> PhoneDestCard(engine, pd) }
                 // a GPX track you're looking at (Settings › Places & trips › GPX tracks › Show)
                 if (!tucked) engine.shownTrack?.let { t -> TrackCard(engine, t) }
-                val showResults = engine.results.isNotEmpty()
+                val showResults = q.trim().length >= 2
                 // (fading in and out without growing: a list growing under the search field while you type moved things under the keyboard,
                 // and the field could lose it, desko1973 #442)
                 AnimatedVisibility(showResults && !searchAtBottom, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
@@ -570,7 +570,7 @@ private fun MapScreen(engine: NavEngine, onSettings: () -> Unit) {
               }
             }
             if (routing && !hudOff) {
-                if (engine.results.isNotEmpty()) ImmResults(engine, q) { q = "" }
+                if (q.trim().length >= 2) ImmResults(engine, q) { q = "" }
                 else {
                     // (the last turn is kept so the card can fade out showing it)
                     val lastTurn = remember { arrayOfNulls<com.headunit.launcher.TurnInfo>(1) }
@@ -959,7 +959,7 @@ private fun MapScreen(engine: NavEngine, onSettings: () -> Unit) {
                 // the results sit just above the search bar (not counted as covered map: they come and go as you type)
                 // (kept below the top of the screen with the keyboard up: the list is up to 420 dp, more than a phone has left over it)
                 val imeDp = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
-                if (engine.results.isNotEmpty()) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = com.headunit.launcher.ScreenFit.UPRIGHT_CARD_W.dp).fillMaxWidth()
+                if (q.trim().length >= 2) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = com.headunit.launcher.ScreenFit.UPRIGHT_CARD_W.dp).fillMaxWidth()
                     .imePadding().padding(start = 16.dp, end = 16.dp, bottom = tripH + 8.dp)
                     .heightIn(max = (screenH - imeDp - tripH - 56.dp).coerceAtLeast(140.dp))) { ImmResults(engine, q) { q = "" } }
                 val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -2601,8 +2601,13 @@ private fun ImmResults(engine: NavEngine, q: String, onPicked: () -> Unit) {
     val here = engine.fix?.pos
     // several branches of what was searched nearby (Lidl, Sainsbury's…): "See all N locations" at the top
     val chainN = remember(engine.results, q) { if (q.trim().length >= 2) engine.chainCount(q.trim()) else 0 }
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).panel(10.dp, shape, c.surface).padding(vertical = 6.dp)) {
-        if (chainN >= 2 && engine.results.isNotEmpty()) item { SeeAllRow(engine, q.trim(), chainN) { } }
+    Column(Modifier.fillMaxWidth().panel(10.dp, shape, c.surface).padding(vertical = 6.dp)) {
+      if (engine.results.isEmpty()) {
+        Text(L.t("No matches. Try Google Maps."), color = c.sub, fontSize = 14.sp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp))
+      } else {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+        if (chainN >= 2) item { SeeAllRow(engine, q.trim(), chainN) { } }
         items(engine.results) { p ->
             Row(Modifier.fillMaxWidth().clickable { kb?.hide(); focus.clearFocus(); onPicked(); engine.openPlace(p) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 // a GPX track (GitHub #162): its pink route mark; otherwise the shop's own logo where there is one
@@ -2627,6 +2632,36 @@ private fun ImmResults(engine: NavEngine, q: String, onPicked: () -> Unit) {
                 }
             }
         }
+      }
+      GoogleMapsSearchButton(q)
+    }
+}
+
+@Composable
+private fun GoogleMapsSearchButton(query: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val c = LocalVw.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(48.dp)
+            .clip(RoundedCornerShape(24.dp)).background(c.tile).clickable {
+                val encoded = android.net.Uri.encode(query.trim())
+                val mapsIntent = android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("geo:0,0?q=$encoded"))
+                    .setPackage("com.google.android.apps.maps")
+                try {
+                    context.startActivity(mapsIntent)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    val webIntent = android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded"))
+                    try { context.startActivity(webIntent) } catch (_: Exception) { }
+                }
+            }.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Map, null, tint = c.accent, modifier = Modifier.size(20.dp))
+        Text(L.t("Search in Google Maps"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 9.dp))
     }
 }
 
