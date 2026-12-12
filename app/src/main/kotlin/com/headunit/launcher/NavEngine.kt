@@ -3748,7 +3748,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         val key = streetKey(to)
         streetFound[key]?.let { return it }
         if (!try { online() } catch (e: Exception) { false }) return to.pos
-        val p = Overpass.nearestOnStreet(to.pos, street) ?: return to.pos
+        val p = Overpass.nearestOnStreet(to.pos, street, approachOffsetM = 4.0) ?: return to.pos
         val out = if (Geo.dist(p, to.pos) < 150.0) p else to.pos
         if (streetFound.size > 200) streetFound.clear()
         streetFound[key] = out
