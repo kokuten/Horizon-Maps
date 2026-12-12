@@ -124,16 +124,18 @@ object Overpass {
                 if (d < bd) { bd = d; best = LL(p.lat + y / ky, p.lon + x / kx) }
             }
         }
-        val road = best ?: return@try null
-        // Keep a small offset on the property side of the road centreline. Mapbox's approaches=curb
-        // can then distinguish which side the address is on instead of treating a centreline point as ambiguous.
-        val offset = approachOffsetM.coerceIn(0.0, 5.0)
-        val dx = (p.lon - road.lon) * kx; val dy = (p.lat - road.lat) * ky
-        val distance = Math.hypot(dx, dy)
-        if (offset <= 0.0 || distance < 0.5) road
-        else {
-            val shift = minOf(offset, distance) / distance
-            LL(road.lat + dy * shift / ky, road.lon + dx * shift / kx)
+        val road = best
+        if (road == null) null else {
+            // Keep a small offset on the property side of the road centreline. Mapbox's approaches=curb
+            // can then distinguish which side the address is on instead of treating a centreline point as ambiguous.
+            val offset = approachOffsetM.coerceIn(0.0, 5.0)
+            val dx = (p.lon - road.lon) * kx; val dy = (p.lat - road.lat) * ky
+            val distance = Math.hypot(dx, dy)
+            if (offset <= 0.0 || distance < 0.5) road
+            else {
+                val shift = minOf(offset, distance) / distance
+                LL(road.lat + dy * shift / ky, road.lon + dx * shift / kx)
+            }
         }
     } catch (e: Exception) { null }
 
