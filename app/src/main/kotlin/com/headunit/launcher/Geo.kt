@@ -445,7 +445,9 @@ object TomTomRest {
         } else null
         // Do not silently search around the driver when an explicit locality could not be resolved.
         if (intent.locationQuery.isNotBlank() && target == null) return emptyList()
-        val center = target ?: near
+        // If the town label cannot be geocoded, do not silently search around the live GPS.
+        // The category queries below will include the original locality text as a fallback.
+        val center = target ?: if (intent.locationQuery.isBlank()) near else null
         val k = URLEncoder.encode(key, "UTF-8")
         val headers = mapOf(
             "TomTom-Api-Key" to key,
@@ -563,14 +565,18 @@ object TomTomRest {
             return mergeNearby(exact + named)
         }
         val type = intent.poiType ?: return emptyList()
-        val queryVariants = when (type) {
+        val baseQueries = when (type) {
             "cinema" -> listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre")
             "hamburger_restaurant" -> listOf("ハンバーガー", "hamburger restaurant", "burger")
             "cafe" -> listOf("カフェ", "coffee shop", "cafe")
             "public_library" -> listOf("図書館", "library")
             "fuel_station" -> listOf("ガソリンスタンド", "gas station", "petrol station")
             else -> listOf(intent.categoryQuery)
-        }.distinct()
+        }
+        // Keep the requested locality in the POI query if TomTom cannot geocode its name.
+        val queryVariants = (if (intent.locationQuery.isNotBlank() && target == null)
+            baseQueries.map { "$it ${intent.locationQuery}" } + baseQueries
+        else baseQueries).distinct()
         // First use the server-side category filter with both Japanese and English terms.
         val filtered = queryVariants.map { request(type, null, it) }
         // Also run the compatibility path for every language variant, even if the server-side
