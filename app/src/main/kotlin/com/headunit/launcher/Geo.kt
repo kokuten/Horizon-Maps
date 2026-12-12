@@ -495,7 +495,7 @@ object TomTomRest {
                     // name, but never accept a loosely related POI from the same broad food category.
                     if (!expectedBrandName.isNullOrBlank()) {
                         val title = x.optString("title")
-                        val nameMatches = title.contains(expectedBrandName, ignoreCase = true)
+                        val nameMatches = expectedBrandName.split("|").any { it.isNotBlank() && title.contains(it, ignoreCase = true) }
                         val idMatches = brands != null && (0 until brands.length()).any {
                             brands.optJSONObject(it)?.optString("id") == intent.brandId
                         }
@@ -521,29 +521,45 @@ object TomTomRest {
 
         // Exact chain results always come first. Only when the chain has no result within 100 km do we
         // offer nearby alternatives from its category, clearly marked as alternatives.
+        fun mergeNearby(lists: List<List<Place>>): List<Place> {
+            val merged = ArrayList<Place>()
+            for (list in lists) for (place in list) {
+                if (merged.none { it.name.equals(place.name, true) && Geo.dist(it.pos, place.pos) < 60.0 }) merged += place
+            }
+            return if (center != null) merged.sortedBy { Geo.dist(center, it.pos) } else merged
+        }
+
         if (!intent.brandId.isNullOrBlank()) {
-            // Brand is the decisive filter; avoid excluding locations with another POI subtype.
-            val exact = request(null, intent.brandId, intent.brandQuery)
+            // Search both Japanese and English names: TomTom's local catalogue is not consistently
+            // indexed in one language. Keep the brand ID as the strict identity filter.
+            val brandNames = when (intent.brandId) {
+                "BURGER_KING" -> listOf("バーガーキング", "Burger King")
+                "MCDONALDS" -> listOf("マクドナルド", "McDonald's")
+                "STARBUCKS" -> listOf("スターバックス", "Starbucks")
+                "KFC" -> listOf("ケンタッキー", "KFC")
+                else -> listOf(intent.brandQuery)
+            }
+            val exact = mergeNearby(brandNames.map { request(null, intent.brandId, it) })
             if (exact.isNotEmpty()) return exact
-            // Do a literal brand-name POI search as a compatibility fallback for regions where
-            // the brand catalogue is incomplete. Do not broaden this to all fast-food/hamburger POIs.
-            return request(null, null, intent.brandQuery, expectedBrandName = intent.brandQuery)
+            // If brand metadata is incomplete, search both labels and accept only an exact name match.
+            val labels = brandNames.joinToString("|")
+            return mergeNearby(brandNames.map { request(null, null, it, expectedBrandName = labels) })
         }
         val type = intent.poiType ?: return emptyList()
-        val filtered = request(type, null, intent.categoryQuery)
-        if (filtered.isNotEmpty()) return filtered
-        // Retry without the server-side POI type filter, then enforce the returned POI type IDs
-        // locally. This protects against regional catalogue/filter inconsistencies while keeping
-        // unrelated POIs out of category results.
-        val queryFallbacks = when (type) {
-            "cinema" -> listOf("movie theater", "movie theatre")
-            "hamburger_restaurant" -> listOf("hamburger restaurant", "burger")
-            "cafe" -> listOf("coffee shop", "cafe")
-            "public_library" -> listOf("library")
-            "fuel_station" -> listOf("gas station", "petrol station")
+        val queryVariants = when (type) {
+            "cinema" -> listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre")
+            "hamburger_restaurant" -> listOf("ハンバーガー", "hamburger restaurant", "burger")
+            "cafe" -> listOf("カフェ", "coffee shop", "cafe")
+            "public_library" -> listOf("図書館", "library")
+            "fuel_station" -> listOf("ガソリンスタンド", "gas station", "petrol station")
             else -> listOf(intent.categoryQuery)
-        }
-        for (fallbackQuery in queryFallbacks.distinct()) {
+        }.distinct()
+        // First use the server-side category filter with both Japanese and English terms.
+        val filtered = mergeNearby(queryVariants.map { request(type, null, it) })
+        if (filtered.isNotEmpty()) return filtered
+        // Retry without the server-side POI type filter, then enforce returned POI type IDs locally.
+        // This keeps language variants while preventing unrelated facilities from leaking in.
+        for (fallbackQuery in queryVariants) {
             val fallback = request(null, null, fallbackQuery, expectedPoiType = type)
             if (fallback.isNotEmpty()) return fallback
         }
