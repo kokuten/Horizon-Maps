@@ -437,7 +437,7 @@ object TomTomRest {
         val headers = mapOf(
             "TomTom-Api-Key" to key,
             "TomTom-Api-Version" to "3",
-            "Attributes" to "results(poiBrands)",
+            "Attributes" to "results(type,title,subtitles,position,poiBrands)",
             "Accept" to "application/json",
             "Accept-Language" to "ja,en;q=0.8"
         )
@@ -512,13 +512,19 @@ object TomTomRest {
         if (!typed) {
             val intent = placesIntent(q)
             if (intent.poiType != null || intent.brandId != null) {
+                var discoverError: String? = null
                 try {
                     // A typed POI intent stays type-filtered, avoiding unrelated facilities from fuzzy geocoding.
                     return discoverPlaces(key, country, q, near)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    lastSearchError = e.message
+                    discoverError = e.message
                 }
+                val lang = searchLang()
+                val first = geocodeIn(key, country, q, near, lang)
+                // Keep the Discover failure visible to NavEngine instead of letting geocodeIn's reset hide it.
+                if (discoverError != null) lastSearchError = discoverError
+                return if (lang != "en-GB" && first.isEmpty()) geocodeIn(key, country, q, near, "en-GB") else first
             }
         }
         val lang = searchLang()
