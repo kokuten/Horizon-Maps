@@ -108,8 +108,14 @@ object ExternalLinks {
             return null
         }
         ll(text)?.let { return SharedTarget(it, "Shared location", null) }
-        // plain text: search for it (the first line is usually the name, the rest the address)
-        val q = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(", ")
+        // Google Maps may share plain text in the order: postcode, street address, place name.
+        // Prefer the final non-address line in that format; searching the postcode + address + name
+        // as one phrase makes POI matching unreliable and can hide a perfectly valid place name.
+        val lines = text.lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
+        val postcodeFirst = lines.firstOrNull()?.let { Regex("^(〒?\\\\s*\\\\d{3}-?\\\\d{4}|\\\\d{3}-?\\\\d{4})$").matches(it) } == true
+        val q = if (postcodeFirst && lines.size >= 3) lines.last()
+            else if (lines.size >= 2) lines.first()
+            else lines.firstOrNull().orEmpty()
         return if (q.length >= 2) SharedTarget(null, q, q.take(120)) else null
     }
 }
