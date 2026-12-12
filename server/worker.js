@@ -273,6 +273,9 @@ async function tomtom(req, env, url, ctx) {
   const headers = { "content-type": req.headers.get("content-type") || "application/json" };
   // (the traffic incidents service is told which details to send in a header of its own)
   for (const h of ["attributes", "tomtom-api-version", "accept-language"]) { const v = req.headers.get(h); if (v) headers[h] = v; }
+  // Places Search authenticates with TomTom-Api-Key, not only the legacy key query parameter.
+  // Never trust a client-supplied key: replace it with the server-side credential.
+  headers["tomtom-api-key"] = env.TOMTOM_KEY;
 
   // incidents in a box: one shared answer for everyone in the same grid square (see above)
   let cacheKey = null;
