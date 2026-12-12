@@ -2601,7 +2601,7 @@ private fun ImmResults(engine: NavEngine, q: String, onPicked: () -> Unit) {
     val here = engine.fix?.pos
     // several branches of what was searched nearby (Lidl, Sainsbury's…): "See all N locations" at the top
     val chainN = remember(engine.results, q) { if (q.trim().length >= 2) engine.chainCount(q.trim()) else 0 }
-    Column(Modifier.fillMaxWidth().panel(10.dp, shape, c.surface).padding(vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().imePadding().panel(10.dp, shape, c.surface).padding(vertical = 6.dp)) {
       if (engine.results.isEmpty()) {
         Text(L.t("No matches. Try Google Maps."), color = c.sub, fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp))
