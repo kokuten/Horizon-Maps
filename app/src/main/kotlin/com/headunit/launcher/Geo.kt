@@ -426,11 +426,24 @@ object TomTomRest {
         if (intent.poiType == null && intent.brandId == null) return emptyList()
 
         // An explicit town/city in the query takes precedence over the live GPS position.
+        // Japanese municipality names can be indexed as either "桑名" or "桑名市", and NGT
+        // may not resolve every locality. Try the native label, Japanese, then English.
         val target = if (intent.locationQuery.isNotBlank()) {
-            try { geocodeIn(key, country, intent.locationQuery, near, searchLang()).firstOrNull()?.pos }
-            catch (_: Exception) { null }
+            val locationNames = listOf(intent.locationQuery, intent.locationQuery + "市").distinct()
+            val locationResults = ArrayList<Place>()
+            for (name in locationNames) {
+                for (lang in listOf(searchLang(), "ja-JP", "en-GB").distinct()) {
+                    try {
+                        val found = geocodeIn(key, country, name, near, lang)
+                        for (place in found) if (locationResults.none { Geo.dist(it.pos, place.pos) < 500.0 }) locationResults += place
+                    } catch (_: Exception) { }
+                    if (locationResults.isNotEmpty()) break
+                }
+                if (locationResults.isNotEmpty()) break
+            }
+            locationResults.minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
         } else null
-        // Never silently substitute the driver's GPS position when an explicit place name could not be resolved.
+        // Do not silently search around the driver when an explicit locality could not be resolved.
         if (intent.locationQuery.isNotBlank() && target == null) return emptyList()
         val center = target ?: near
         val k = URLEncoder.encode(key, "UTF-8")
