@@ -90,6 +90,8 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Restore the existing signing key from GitHub Secrets
+        # Development branch builds use Gradle's temporary debug key; never require production signing secrets.
+        if: ${{ github.ref == 'refs/heads/main' }}
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -234,6 +236,8 @@ jobs:
           echo "Signed with the new key and the rotation record."
 
       - name: Verify APK signing certificate matches keystore
+        # Only main builds are signed with, and verified against, the production release key.
+        if: ${{ github.ref == 'refs/heads/main' }}
         env:
           STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
