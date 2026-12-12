@@ -384,7 +384,7 @@ object TomTomRest {
         }
         val brand = when {
             listOf("バーガーキング", "burger king", "burgerking").any { lower.contains(it) } ->
-                Triple("BURGER_KING", "バーガーキング", "hamburger_restaurant")
+                Triple("BURGER_KING", "バーガーキング", "fast_food")
             listOf("マクドナルド", "マック", "mcdonald").any { lower.contains(it) } ->
                 Triple("MCDONALDS", "マクドナルド", "hamburger_restaurant")
             listOf("スターバックス", "スタバ", "starbucks").any { lower.contains(it) } ->
@@ -506,6 +506,12 @@ object TomTomRest {
             return request(fallback, null, intent.categoryQuery.ifBlank { intent.brandQuery }, alternative = true)
         }
         return request(intent.poiType ?: return emptyList(), null, intent.categoryQuery)
+    }
+
+    /** True when the query is a structured POI/category or chain search, not a free-form address search. */
+    fun isPlacesIntentQuery(q: String): Boolean {
+        val intent = placesIntent(q)
+        return intent.poiType != null || intent.brandId != null
     }
 
     fun geocode(key: String, country: String, q: String, near: LL?, typed: Boolean = false): List<Place> {
