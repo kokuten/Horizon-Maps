@@ -898,13 +898,16 @@ object MapboxRest {
         val sub = pr.optString("full_address").takeIf { it.isNotBlank() && it != name && pr.optString("feature_type") == "poi" }
             ?: pr.optString("place_formatted")
         val web = pr.optJSONObject("metadata")?.optString("website").orEmpty()
-        // an address: Mapbox's routable point, on the street in front of it, when it gives one (the address point itself can be in
-        // the middle of the plot, nearer a road behind the house than the one it's on)
-        if (pr.optString("feature_type") == "address") co?.optJSONArray("routable_points")?.optJSONObject(0)?.let { rp ->
-            val la = rp.optDouble("latitude"); val lo = rp.optDouble("longitude")
-            if (!la.isNaN() && !lo.isNaN() && Geo.dist(LL(la, lo), LL(lat, lon)) < 200.0) return Place(name, sub, LL(la, lo), web, onStreet = true)
-        }
-        return Place(name, sub, LL(lat, lon), web)
+        // Keep the true address/building coordinate for the map pin. Mapbox's routable point is
+        // stored separately and used only as the vehicle's route endpoint; replacing pos with it
+        // made address results appear to be pinned in the road.
+        val routePos = if (pr.optString("feature_type") == "address") {
+            co?.optJSONArray("routable_points")?.optJSONObject(0)?.let { rp ->
+                val la = rp.optDouble("latitude", Double.NaN); val lo = rp.optDouble("longitude", Double.NaN)
+                LL(la, lo).takeIf { !la.isNaN() && !lo.isNaN() && Geo.dist(it, LL(lat, lon)) < 200.0 }
+            }
+        } else null
+        return Place(name, sub, LL(lat, lon), web, routePos = routePos)
     }
 
     /** Branches of a shop or chain named [q] near [near] (Mapbox gives up to 10), for "See all locations". */
