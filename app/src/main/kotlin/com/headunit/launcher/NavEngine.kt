@@ -3855,7 +3855,9 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 stopSim()
                 if (TomTomRest.avoidDropped && !usedOffline) toast(L.t("Couldn't find a way round the areas you're avoiding, so the route goes through them"), 5000)
                 // (with the street's point, so a reroute on the way ends there too)
-                dest = if (target != to.pos) to.copy(pos = target) else to; routes = rs
+                // Keep the actual searched/shared address as the destination pin and saved destination.
+                // The route geometry may end at the nearby street access point, but that must not replace the address itself.
+                dest = to; routes = rs
                 // Save the full set of stops as soon as route planning succeeds: drivers may preview it repeatedly before setting off.
                 rememberMultiStopJourney()
                 clearRouteLimitIfNeeded()
