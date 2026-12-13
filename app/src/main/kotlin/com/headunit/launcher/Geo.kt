@@ -489,6 +489,32 @@ object TomTomRest {
                     connectMs = 8000, readMs = 12000, what = "TomTom Places", tomtomPlus = true,
                     errors = { code, responseText -> httpError(code, responseText) })
                 val arr = JSONObject(response).optJSONArray("results") ?: JSONArray()
+                // Temporary diagnostic for the Japanese/English Burger King catalogue comparison.
+                // Record raw provider IDs and localized titles before any filtering or Place conversion.
+                if (intent.brandId == "BURGER_KING") {
+                    val rows = (0 until arr.length()).mapNotNull { index ->
+                        val item = arr.optJSONObject(index) ?: return@mapNotNull null
+                        val brands = item.optJSONArray("poiBrands")
+                        val brandText = if (brands == null) "" else (0 until brands.length()).mapNotNull { bi ->
+                            val b = brands.optJSONObject(bi) ?: return@mapNotNull null
+                            listOf(b.optString("id"), b.optString("name")).filter { it.isNotBlank() }.joinToString(":")
+                        }.joinToString(",")
+                        val types = item.optJSONArray("poiTypes")
+                        val typeText = if (types == null) "" else (0 until types.length()).mapNotNull { ti ->
+                            val t = types.optJSONObject(ti) ?: return@mapNotNull null
+                            listOf(t.optString("id"), t.optString("name")).filter { it.isNotBlank() }.joinToString(":")
+                        }.joinToString(",")
+                        val address = item.optJSONObject("address")
+                        val position = item.optJSONObject("position")?.optJSONArray("coordinates")
+                        val coords = if (position != null && position.length() >= 2) "${position.optDouble(1)},${position.optDouble(0)}" else ""
+                        "id=${item.optString("id")} title=${item.optString("title")} brand=[${brandText}] type=[${typeText}] address=${address?.optString("freeformAddress").orEmpty()} city=${address?.optString("municipality").orEmpty()} pos=$coords"
+                    }
+                    val ctx = BgLog.appCtx
+                    if (ctx != null) GuideLog.note(ctx,
+                        "TomTom Burger King raw query='${query}' appLang=${L.lang} Accept-Language=${headers["Accept-Language"]} count=${arr.length()}\n" +
+                            rows.take(20).joinToString("\n")
+                    )
+                }
                 val out = ArrayList<Place>()
                 for (i in 0 until arr.length()) {
                     val x = arr.optJSONObject(i) ?: continue
@@ -563,10 +589,16 @@ object TomTomRest {
             // Prefer the first successful query, which is Japanese for Japanese UI.
             // Running every language variant and merging all responses caused English catalogue
             // entries to appear beside/above the Japanese local POIs.
+            var firstExact: List<Place> = emptyList()
             for (name in brandNames) {
                 val exact = request(null, intent.brandId, name)
-                if (exact.isNotEmpty()) return mergeNearby(listOf(exact))
+                if (firstExact.isEmpty() && exact.isNotEmpty()) firstExact = exact
+                // For Burger King only, deliberately query both catalog labels so the diagnostic
+                // report can compare Japanese and English raw POI IDs/titles. The displayed result
+                // still follows the existing Japanese-first rule.
+                if (intent.brandId != "BURGER_KING" && exact.isNotEmpty()) return mergeNearby(listOf(exact))
             }
+            if (firstExact.isNotEmpty()) return mergeNearby(listOf(firstExact))
             // If brand metadata is incomplete, try literal names in language order, still strictly
             // checking the returned title/brand metadata to avoid unrelated restaurants.
             val labels = brandNames.joinToString("|")
