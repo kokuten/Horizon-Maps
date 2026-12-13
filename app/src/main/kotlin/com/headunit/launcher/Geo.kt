@@ -586,6 +586,15 @@ object TomTomRest {
                 "KFC" -> listOf("ケンタッキー", "KFC")
                 else -> listOf(intent.brandQuery)
             }
+            // Temporary trace: record the original user query and the exact language variants
+            // selected by this build, so a missing Japanese request can be distinguished from
+            // a Japanese request that TomTom returned empty.
+            if (intent.brandId == "BURGER_KING") {
+                val ctx = BgLog.appCtx
+                if (ctx != null) GuideLog.note(ctx,
+                    "TomTom Burger King intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")}"
+                )
+            }
             // Prefer the first successful query, which is Japanese for Japanese UI.
             // Running every language variant and merging all responses caused English catalogue
             // entries to appear beside/above the Japanese local POIs.
