@@ -2892,6 +2892,18 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         extra.forEachIndexed { i, p -> if (p.web.startsWith("gpx:") || all.none { it.first.name.equals(p.name, true) && Geo.dist(it.first.pos, p.pos) < 300 || Geo.dist(it.first.pos, p.pos) < 40 || it.first.sameAddress(p) }) all += p to (1000 + i) }
         fun strong(p: Place) = p.name.lowercase().let { it == full || it.startsWith(full) }
         fun d(p: Place) = if (near != null) Geo.dist(near, p.pos) else 0.0
+        // Structured POI searches combine two providers with different native ranking. Rank the
+        // merged set as one list: an explicit town match first, then distance from the search centre.
+        // This prevents TomTom's English entries from forming a block ahead of nearer Mapbox Japanese entries.
+        if (TomTomRest.isPlacesIntentQuery(q)) {
+            val locality = TomTomRest.placesLocationQuery(q).replace(Regex("[,、\\s]+"), "").lowercase()
+            val sorted = all.sortedWith(
+                compareBy<Pair<Place, Int>> {
+                    if (locality.isNotBlank() && (it.first.name + it.first.sub).replace(Regex("[,、\\s]+"), "").lowercase().contains(locality)) 0 else 1
+                }.thenBy { d(it.first) }.thenBy { it.second }
+            )
+            return sorted.map { it.first }.take(15)
+        }
         val top = all.filter { strong(it.first) }.sortedBy { d(it.first) }
         // the others in the search service's order, but a far-away one gives way to a few nearer ones: a city 700 km off used to
         // come before the street or shop down the road (TheDMAl #327). Gently, so a place asked for by its town still comes first
