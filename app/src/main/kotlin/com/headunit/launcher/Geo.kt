@@ -510,8 +510,8 @@ object TomTomRest {
                         "id=${item.optString("id")} title=${item.optString("title")} brand=[${brandText}] type=[${typeText}] address=${address?.optString("freeformAddress").orEmpty()} city=${address?.optString("municipality").orEmpty()} pos=$coords"
                     }
                     val ctx = BgLog.appCtx
-                    if (ctx != null) GuideLog.note(ctx,
-                        "TomTom Burger King raw query='${query}' appLang=${L.lang} Accept-Language=${headers["Accept-Language"]} count=${arr.length()}\n" +
+                    if (ctx != null) PoiSearchLog.note(ctx,
+                        "raw query='${query}' appLang=${L.lang} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"} count=${arr.length()}\n" +
                             rows.take(20).joinToString("\n")
                     )
                 }
@@ -591,8 +591,8 @@ object TomTomRest {
             // a Japanese request that TomTom returned empty.
             if (intent.brandId == "BURGER_KING") {
                 val ctx = BgLog.appCtx
-                if (ctx != null) GuideLog.note(ctx,
-                    "TomTom Burger King intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")}"
+                if (ctx != null) PoiSearchLog.note(ctx,
+                    "intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")} target=${target?.let { "${it.lat},${it.lon}" } ?: "none"} near=${near?.let { "${it.lat},${it.lon}" } ?: "none"} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"}"
                 )
             }
             // Prefer the first successful query, which is Japanese for Japanese UI.
