@@ -372,10 +372,10 @@ object TomTomRest {
         var rest = q.trim().replace('　', ' ')
         val lower = rest.lowercase()
         val category = when {
-            listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre").any { lower.contains(it) } ->
-                Triple("cinema", "cinema", listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre"))
-            listOf("ハンバーガー", "hamburger", "burger").any { lower.contains(it) } ->
-                Triple("hamburger_restaurant", "ハンバーガー", listOf("ハンバーガー", "hamburger", "burger"))
+            listOf("映画館", "イオンシネマ", "aeon cinema", "シネマ", "cinema", "movie theater", "movie theatre").any { lower.contains(it) } ->
+                Triple("cinema", "cinema", listOf("映画館", "イオンシネマ", "aeon cinema", "シネマ", "cinema", "movie theater", "movie theatre"))
+            listOf("ハンバーガー", "ハンバーガ", "バーガ", "hamburger", "burger").any { lower.contains(it) } ->
+                Triple("hamburger_restaurant", "ハンバーガー", listOf("ハンバーガー", "ハンバーガ", "バーガ", "hamburger", "burger"))
             listOf("カフェ", "喫茶店", "coffee shop", "cafe").any { lower.contains(it) } ->
                 Triple("cafe", "カフェ", listOf("カフェ", "喫茶店", "coffee shop", "cafe"))
             listOf("レストラン", "飲食店", "restaurant").any { lower.contains(it) } ->
@@ -609,6 +609,9 @@ object TomTomRest {
         val intent = placesIntent(q)
         return intent.poiType != null || intent.brandId != null
     }
+
+    /** The explicit locality left after removing a recognized POI or brand token. */
+    fun placesLocationQuery(q: String): String = placesIntent(q).locationQuery
 
     fun geocode(key: String, country: String, q: String, near: LL?, typed: Boolean = false): List<Place> {
         if (!typed) {
