@@ -595,23 +595,27 @@ object TomTomRest {
                     "intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")} target=${target?.let { "${it.lat},${it.lon}" } ?: "none"} near=${near?.let { "${it.lat},${it.lon}" } ?: "none"} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"}"
                 )
             }
-            // Prefer the first successful query, which is Japanese for Japanese UI.
-            // Running every language variant and merging all responses caused English catalogue
-            // entries to appear beside/above the Japanese local POIs.
+            // Keep an explicitly requested city in every brand query. A brand-only query
+            // silently drops the locality (e.g. "Burger King" for "バーガーキング 四日市")
+            // and can return distant branches instead of the requested town.
+            val brandSearchNames = if (intent.locationQuery.isNotBlank())
+                brandNames.map { "$it ${intent.locationQuery}" }
+            else brandNames
+
+            // Prefer the first successful query, Japanese first for Japanese UI. When a city was
+            // supplied, do not fall back to a brand-only worldwide search if the local query fails.
             var firstExact: List<Place> = emptyList()
-            for (name in brandNames) {
+            for (name in brandSearchNames) {
                 val exact = request(null, intent.brandId, name)
                 if (firstExact.isEmpty() && exact.isNotEmpty()) firstExact = exact
-                // For Burger King only, deliberately query both catalog labels so the diagnostic
-                // report can compare Japanese and English raw POI IDs/titles. The displayed result
-                // still follows the existing Japanese-first rule.
                 if (intent.brandId != "BURGER_KING" && exact.isNotEmpty()) return mergeNearby(listOf(exact))
             }
             if (firstExact.isNotEmpty()) return mergeNearby(listOf(firstExact))
-            // If brand metadata is incomplete, try literal names in language order, still strictly
-            // checking the returned title/brand metadata to avoid unrelated restaurants.
+
+            // If brand metadata is incomplete, try literal names in the same locality-aware order,
+            // still strictly checking returned title/brand metadata to avoid unrelated restaurants.
             val labels = brandNames.joinToString("|")
-            for (name in brandNames) {
+            for (name in brandSearchNames) {
                 val named = request(null, null, name, expectedBrandName = labels)
                 if (named.isNotEmpty()) return mergeNearby(listOf(named))
             }
