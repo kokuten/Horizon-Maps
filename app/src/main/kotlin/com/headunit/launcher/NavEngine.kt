@@ -715,6 +715,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                         listOf("スターバックス", "スタバ", "starbucks")
                     listOf("ケンタッキー", "kfc", "kentucky fried chicken").any { q.contains(it, true) } ->
                         listOf("ケンタッキー", "kfc", "kentucky fried chicken")
+                    listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre").any { q.contains(it, true) } ->
+                        listOf("映画館", "シネマ", "イオンシネマ", "aeon cinema", "cinema", "movie theater", "movie theatre")
                     else -> emptyList()
                 }
                 if (brandAliases.isEmpty() || mbFirst == null) {
