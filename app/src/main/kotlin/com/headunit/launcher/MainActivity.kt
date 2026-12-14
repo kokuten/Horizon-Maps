@@ -320,7 +320,7 @@ class MainActivity : ComponentActivity() {
         val fromAssistant = i?.action == "android.intent.action.NAVIGATE" || i?.dataString?.startsWith("google.navigation:") == true
         lifecycleScope.launch {
             val t = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ExternalLinks.parse(text) } } catch (e: Exception) { null }
-            SharedDestinationLog.note(applicationContext, "parsed=${t != null} pos=${t?.pos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} name=${t?.name.orEmpty().take(100)} query=${t?.query.orEmpty().take(140)} addStop=${t?.addStop}")
+            SharedDestinationLog.note(applicationContext, "parsed=${t != null} pos=${t?.pos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} name=${t?.name.orEmpty().take(100)} query=${t?.query.orEmpty().take(140)} addStop=${t?.addStop}")
             // wait (briefly) for a first position so the route can start from where you are
             var n = 0
             while (t?.pos != null && engine.fix == null && n < 20) { kotlinx.coroutines.delay(500); n++ }
