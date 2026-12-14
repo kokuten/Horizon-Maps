@@ -685,7 +685,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         fun matches(a: Place, b: Place): Boolean =
             a.sameAddress(b) || Geo.dist(a.pos, b.pos) < 15.0 ||
                 (a.name.equals(b.name, true) && Geo.dist(a.pos, b.pos) < 80.0)
-        fun rows(source: String, places: List<Place>) = places.take(30).joinToString("\\n") {
+        fun rows(source: String, places: List<Place>) = places.take(30).joinToString("\n") {
             "$source name=${it.name} sub=${it.sub} pos=${it.pos.lat},${it.pos.lon}"
         }
         val origins = displayed.take(30).map { result ->
@@ -693,8 +693,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             val mbHit = mapbox.any { matches(it, result) }
             "${result.name} source=${when { ttHit && mbHit -> "TomTom+Mapbox"; ttHit -> "TomTom"; mbHit -> "Mapbox"; else -> "unknown" }} pos=${result.pos.lat},${result.pos.lon}"
         }
-        PoiSearchLog.note(ctx, "search query='$q' mode=$mode TomTom=${tomtom.size} Mapbox=${mapbox.size} final=${displayed.size}\\n" +
-            rows("TomTom", tomtom) + "\\n" + rows("Mapbox", mapbox) + "\\nDisplayed:\\n" + origins.joinToString("\\n"))
+        PoiSearchLog.note(ctx, "search query='$q' mode=$mode TomTom=${tomtom.size} Mapbox=${mapbox.size} final=${displayed.size}\n" +
+            rows("TomTom", tomtom) + "\n" + rows("Mapbox", mapbox) + "\nDisplayed:\n" + origins.joinToString("\n"))
     }
     private fun netGeocode(country: String, q: String, near: LL?, typed: Boolean = false, gen: Long = -1L, forceAddressSearch: Boolean = false): List<Place> {
         // (gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale)
