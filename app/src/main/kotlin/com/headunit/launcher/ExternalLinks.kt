@@ -147,7 +147,9 @@ object ExternalLinks {
             // Some Google Maps URLs carry their destination coordinates in query parameters.
             // Inspect every coordinate-capable parameter before accepting any text parameter.
             var textFallback: String? = null
-            for (k in listOf("daddr", "destination", "q", "query", "ll", "center")) {
+            // geocode is used by some Google Maps URL variants; it may be percent-encoded (param() decodes it).
+            // Prefer it before text-oriented query parameters so the exact shared coordinate wins.
+            for (k in listOf("geocode", "daddr", "destination", "q", "query", "ll", "center")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
                 if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
