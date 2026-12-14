@@ -5366,7 +5366,15 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { null }
-                return if (poi != null) place.copy(name = poi.name, sub = poi.sub.ifBlank { place.sub }) else place
+                if (poi == null) return place
+                // Keep the shared/address coordinate for the map pin, but route to the nearby POI's
+                // own mapped point. This matches selecting that same business from Horizon search
+                // and avoids approaching the building from the opposite carriageway.
+                return place.copy(
+                    name = poi.name,
+                    sub = poi.sub.ifBlank { place.sub },
+                    routePos = poi.pos,
+                )
             }
 
             val original = if (t.pos != null) {
