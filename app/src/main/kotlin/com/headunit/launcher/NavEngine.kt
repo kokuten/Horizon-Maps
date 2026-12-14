@@ -679,6 +679,23 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** Counts searches: each new one makes the one before it stale, so it stops instead of finishing lookups nobody will see. */
     @Volatile private var searchGen = 0L
 
+    /** Log the provider origin of ordinary POI/address searches too (not just structured chain searches). */
+    private fun logPoiSearchOrigins(q: String, tomtom: List<Place>, mapbox: List<Place>, displayed: List<Place>, mode: String) {
+        val ctx = BgLog.appCtx ?: return
+        fun matches(a: Place, b: Place): Boolean =
+            a.sameAddress(b) || Geo.dist(a.pos, b.pos) < 15.0 ||
+                (a.name.equals(b.name, true) && Geo.dist(a.pos, b.pos) < 80.0)
+        fun rows(source: String, places: List<Place>) = places.take(30).joinToString("\\n") {
+            "$source name=${it.name} sub=${it.sub} pos=${it.pos.lat},${it.pos.lon}"
+        }
+        val origins = displayed.take(30).map { result ->
+            val ttHit = tomtom.any { matches(it, result) }
+            val mbHit = mapbox.any { matches(it, result) }
+            "${result.name} source=${when { ttHit && mbHit -> "TomTom+Mapbox"; ttHit -> "TomTom"; mbHit -> "Mapbox"; else -> "unknown" }} pos=${result.pos.lat},${result.pos.lon}"
+        }
+        PoiSearchLog.note(ctx, "search query='$q' mode=$mode TomTom=${tomtom.size} Mapbox=${mapbox.size} final=${displayed.size}\\n" +
+            rows("TomTom", tomtom) + "\\n" + rows("Mapbox", mapbox) + "\\nDisplayed:\\n" + origins.joinToString("\\n"))
+    }
     private fun netGeocode(country: String, q: String, near: LL?, typed: Boolean = false, gen: Long = -1L, forceAddressSearch: Boolean = false): List<Place> {
         // (gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale)
         val stale = { gen >= 0 && gen != searchGen }
@@ -764,7 +781,11 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 return out
             }
             val mbJob = mbFirst ?: if (Plus.offered && hasMapbox && (tt?.size ?: 0) < 4) askMapbox() else null
-            if (mbJob == null) return tt ?: OsmSearch.geocode(country, q, near)
+            if (mbJob == null) {
+                val result = tt ?: OsmSearch.geocode(country, q, near)
+                logPoiSearchOrigins(q, tt ?: emptyList(), emptyList(), result, if (tt == null) "TomTom unavailable; OSM fallback" else "TomTom only; Mapbox not queried")
+                return result
+            }
             // (Mapbox is given a few seconds more at most: TomTom's results aren't held up for long by a slow answer; and no wait at
             // all once a newer search has replaced this one)
             val mbEnd = System.currentTimeMillis() + (if (tt.isNullOrEmpty()) 10_000L else 4_000L)
@@ -779,12 +800,14 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (same >= 0) { if (p.onStreet || !out[same].onStreet) out[same] = p; continue }
                 if (out.none { (it.name.equals(p.name, true) && Geo.dist(it.pos, p.pos) < 80) || Geo.dist(it.pos, p.pos) < 15 }) out += p
             }
+            logPoiSearchOrigins(q, tt ?: emptyList(), mb, out, "TomTom+Mapbox")
             return out
         }
         if (hasMapbox) {
             val r = MapboxRest.geocode(mbToken, country, q, near, stale)
             if (stale()) return emptyList()
             if (r.isEmpty()) MapboxRest.lastError?.let { err -> scope.launch { toast(L.t("Mapbox search didn't work: {0}", err.take(120)), 6000) } }
+            logPoiSearchOrigins(q, emptyList(), r, r, "Mapbox only")
             return r
         }
         // no key or token: OpenStreetMap's free search
