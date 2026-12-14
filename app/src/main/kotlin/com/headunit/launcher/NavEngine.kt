@@ -5359,17 +5359,16 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     Regex("(〒?\\s*\\d{3}-?\\d{4}|\\d+丁目|\\d+番地|\\d+[-ー－]\\d+)").containsMatchIn(v)
             }
             suspend fun withDisplayName(place: Place): Place {
-                // A name already supplied by Google Maps wins. Only reverse-resolve address/generic labels.
-                if (!looksLikeAddress(t.name)) return place.copy(name = t.name)
-                if (!looksLikeAddress(place.name)) return place
-                if (!hasMapbox || !online()) return place
+                if (!hasMapbox || !online()) {
+                    return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
+                }
+                // Resolve the nearby POI even when Google supplied a label: the shared label can be
+                // stale, while its mapped point is also the route endpoint used by Horizon search.
                 val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { null }
-                if (poi == null) return place
-                // Keep the shared/address coordinate for the map pin, but route to the nearby POI's
-                // own mapped point. This matches selecting that same business from Horizon search
-                // and avoids approaching the building from the opposite carriageway.
+                if (poi == null) return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
+                // Keep the exact shared/address coordinate for the pin; use the POI point for routing.
                 return place.copy(
                     name = poi.name,
                     sub = poi.sub.ifBlank { place.sub },
