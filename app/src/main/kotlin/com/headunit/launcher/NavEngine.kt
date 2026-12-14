@@ -3735,7 +3735,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val look = scope.async(Dispatchers.IO) { try { to.routePos ?: streetTarget(to) } catch (e: Exception) { to.pos } }
                 // (usually already looked up while the search results showed; 1.5 s at most otherwise)
                 val target = kotlinx.coroutines.withTimeoutOrNull(1500L) { look.await() } ?: to.pos
-                if (to.sub == "Shared from another app") SharedDestinationLog.note(ctx, "startRoute name=${to.name.take(100)} pos=${String.format(java.util.Locale.US, \"%.6f,%.6f\", to.pos.lat, to.pos.lon)} routePos=${to.routePos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} finalTarget=${target?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"}")
+                if (to.sub == "Shared from another app") SharedDestinationLog.note(ctx, "startRoute name=${to.name.take(100)} pos=${String.format(java.util.Locale.US, "%.6f,%.6f", to.pos.lat, to.pos.lon)} routePos=${to.routePos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} finalTarget=${target?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"}")
                 val t1 = android.os.SystemClock.elapsedRealtime()
                 var rs = withContext(Dispatchers.IO) {
                     val haveOffline = OfflineRouter.installed(ctx)
@@ -3748,7 +3748,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     }
                 }
                 if (rs.isEmpty()) throw IllegalStateException("No route found")
-                if (to.sub == "Shared from another app") SharedDestinationLog.note(ctx, "routeResult provider=$provider firstEnd=${rs.firstOrNull()?.pts?.lastOrNull()?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} alternatives=${rs.size}")
+                if (to.sub == "Shared from another app") SharedDestinationLog.note(ctx, "routeResult provider=$provider firstEnd=${rs.firstOrNull()?.pts?.lastOrNull()?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} alternatives=${rs.size}")
                 val t2 = android.os.SystemClock.elapsedRealtime()
                 lastPlanTiming = String.format(java.util.Locale.US, "street %.1f s, routes %.1f s%s", (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, if (to.onStreet) " (entrance given)" else "")
                 // one of your own saved routes fits this trip (#321): planned through points along it, and put first
@@ -5240,7 +5240,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** A destination shared from another app: keep its exact point, but prefer a known POI name for an address pin. */
     fun openShared(t: SharedTarget) {
         externalTick++
-        SharedDestinationLog.note(ctx, "openShared pos=${t.pos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} name=${t.name.take(100)} query=${t.query.orEmpty().take(140)} addStop=${t.addStop}")
+        SharedDestinationLog.note(ctx, "openShared pos=${t.pos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} name=${t.name.take(100)} query=${t.query.orEmpty().take(140)} addStop=${t.addStop}")
         scope.launch {
             fun looksLikeAddress(label: String): Boolean {
                 val v = label.trim()
@@ -5284,7 +5284,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }
                 val chosen = matches.firstOrNull()
-                SharedDestinationLog.note(ctx, "textResolve count=${matches.size} first=${chosen?.name.orEmpty().take(100)} firstPos=${chosen?.pos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} firstDistM=${chosen?.let { fix?.pos?.let { here -> Geo.dist(here, it.pos).toInt() } } ?: -1}")
+                SharedDestinationLog.note(ctx, "textResolve count=${matches.size} first=${chosen?.name.orEmpty().take(100)} firstPos=${chosen?.pos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} firstDistM=${chosen?.let { fix?.pos?.let { here -> Geo.dist(here, it.pos).toInt() } } ?: -1}")
                 chosen
             } else null
 
@@ -5293,7 +5293,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 return@launch
             }
             val place = withDisplayName(original)
-            SharedDestinationLog.note(ctx, "resolved name=${place.name.take(100)} pos=${String.format(java.util.Locale.US, \"%.6f,%.6f\", place.pos.lat, place.pos.lon)} routePos=${place.routePos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} sub=${place.sub.take(80)}")
+            SharedDestinationLog.note(ctx, "resolved name=${place.name.take(100)} pos=${String.format(java.util.Locale.US, "%.6f,%.6f", place.pos.lat, place.pos.lon)} routePos=${place.routePos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} sub=${place.sub.take(80)}")
             // "add a stop at …" while driving: the next stop, keeping where you're going.
             if (t.addStop && driving()) {
                 addStop(place, next = true)
