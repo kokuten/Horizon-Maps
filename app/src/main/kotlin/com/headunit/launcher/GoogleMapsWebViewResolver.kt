@@ -33,12 +33,12 @@ object GoogleMapsWebViewResolver {
         suspendCancellableCoroutine { continuation ->
             val main = Handler(Looper.getMainLooper())
             var webView: WebView? = null
-            var attachedParent: ViewGroup? = null
             val finished = AtomicBoolean(false)
             val startedAt = System.currentTimeMillis()
             var lastUrl = ""
             var pageFinished = false
             var pollCount = 0
+            var pollTask: Runnable? = null
 
             fun cleanUrl(value: String): String = try { URLDecoder.decode(value, "UTF-8") } catch (_: Exception) { value }
 
@@ -52,7 +52,7 @@ object GoogleMapsWebViewResolver {
 
             fun finish(point: LL?, reason: String) {
                 if (!finished.compareAndSet(false, true)) return
-                main.removeCallbacksAndMessages(null)
+                pollTask?.let(main::removeCallbacks)
                 val host = try { android.net.Uri.parse(lastUrl).host.orEmpty() } catch (_: Exception) { "" }
                 onDiagnostic("ftidWebView result=${if (point != null) "pin" else "none"} reason=$reason host=$host elapsedMs=${System.currentTimeMillis() - startedAt} polls=$pollCount marker3d=${lastUrl.contains("!3d")} marker4d=${lastUrl.contains("!4d")}")
                 try { webView?.stopLoading() } catch (_: Exception) { }
@@ -65,7 +65,7 @@ object GoogleMapsWebViewResolver {
             continuation.invokeOnCancellation {
                 main.post {
                     if (finished.compareAndSet(false, true)) {
-                        main.removeCallbacksAndMessages(null)
+                        pollTask?.let(main::removeCallbacks)
                         try { webView?.stopLoading() } catch (_: Exception) { }
                         try { (webView?.parent as? ViewGroup)?.removeView(webView) } catch (_: Exception) { }
                         try { webView?.destroy() } catch (_: Exception) { }
@@ -84,7 +84,6 @@ object GoogleMapsWebViewResolver {
                     if (decor == null) { finish(null, "noDecorView"); return@post }
                     val view = WebView(activity)
                     webView = view
-                    attachedParent = decor
                     view.setBackgroundColor(Color.TRANSPARENT)
                     view.alpha = 0.01f
                     view.isClickable = false
@@ -144,6 +143,7 @@ object GoogleMapsWebViewResolver {
                             }
                         }
                     }
+                    pollTask = poll
                     main.postDelayed(poll, 700L)
                 } catch (e: Throwable) {
                     finish(null, "exception${e.javaClass.simpleName}")
