@@ -399,7 +399,7 @@ object TomTomRest {
         }
         // Remove only recognized subject tokens; what remains is the user's explicit geographic qualifier.
         for (token in (category?.third.orEmpty() + when (brand?.first) {
-            "BURGER_KING" -> listOf("バーガーキング", "burger king", "burgerking")
+            "ハーカーキンク" -> listOf("バーガーキング", "burger king", "burgerking")
             "MCDONALDS" -> listOf("マクドナルド", "マック", "mcdonald")
             "STARBUCKS" -> listOf("スターバックス", "スタバ", "starbucks")
             "KFC" -> listOf("ケンタッキー", "kfc", "kentucky fried chicken")
@@ -580,7 +580,7 @@ object TomTomRest {
             // Search both Japanese and English names: TomTom's local catalogue is not consistently
             // indexed in one language. Keep the brand ID as the strict identity filter.
             val brandNames = when (intent.brandId) {
-                "BURGER_KING" -> listOf("バーガーキング", "Burger King")
+                "ハーカーキンク" -> listOf("バーガーキング", "Burger King")
                 "MCDONALDS" -> listOf("マクドナルド", "McDonald's")
                 "STARBUCKS" -> listOf("スターバックス", "Starbucks")
                 "KFC" -> listOf("ケンタッキー", "KFC")
@@ -606,7 +606,7 @@ object TomTomRest {
             for (name in brandSearchNames) {
                 val exact = request(null, intent.brandId, name)
                 if (firstExact.isEmpty() && exact.isNotEmpty()) firstExact = exact
-                if (intent.brandId != "BURGER_KING" && exact.isNotEmpty()) return mergeNearby(listOf(exact))
+                if (intent.brandId != "ハーカーキンク" && exact.isNotEmpty()) return mergeNearby(listOf(exact))
             }
             if (firstExact.isNotEmpty()) return mergeNearby(listOf(firstExact))
 
