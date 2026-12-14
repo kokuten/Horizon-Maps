@@ -7,7 +7,7 @@ import java.net.URLDecoder
 
 /** A destination handed over by another app: exact coordinates, or text to search for. */
 /** [addStop]: asked for as a stop on the way ("add a stop at …"), rather than as where to go instead. */
-class SharedTarget(val pos: LL?, val name: String, val query: String?, val addStop: Boolean = false)
+class SharedTarget(val pos: LL?, val name: String, val query: String?, val addStop: Boolean = false, val ftid: String? = null)
 
 /**
  * Reads destinations shared from other apps: geo: links, google.navigation: links, Google Maps web links
