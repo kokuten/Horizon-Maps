@@ -5360,9 +5360,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
             suspend fun withDisplayName(place: Place): Place {
                 // A name already supplied by Google Maps wins. Only reverse-resolve address/generic labels.
-                if (!looksLikeAddress(t.name) && !looksLikeAddress(place.name)) {
-                    return if (t.name.isNotBlank() && t.name != "Shared location") place.copy(name = t.name) else place
-                }
+                if (!looksLikeAddress(t.name)) return place.copy(name = t.name)
+                if (!looksLikeAddress(place.name)) return place
                 if (!hasMapbox || !online()) return place
                 val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
