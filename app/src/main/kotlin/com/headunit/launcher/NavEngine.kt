@@ -434,27 +434,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     val mbKeyRefused: Boolean get() = refusedMb != null && refusedMb == mbToken
 
     /**
-     * Who plans routes and does the place search and live traffic: "tomtom", "mapbox", or "" for none (then the offline pack and
-     * OpenStreetMap). Settings choose; "auto" uses Mapbox when it's the map source, otherwise TomTom when there's a key, otherwise
-     * Mapbox when there's a token.
+     * Temporary routing policy: Mapbox only. TomTom routing is disabled while its Japan/Orbis road coverage is being evaluated.
+     * The TomTom key remains available to unrelated features such as speed limits and incidents.
      */
-    val provider: String get() {
-        val chosen = when (prefs.s(PreferenceKeys.DATAPROV, "auto")) {
-            "tomtom" -> if (hasKey) "tomtom" else if (hasMapbox) "mapbox" else ""
-            "mapbox" -> if (hasMapbox) "mapbox" else if (hasKey) "tomtom" else ""
-            // (eco routes are TomTom's: Mapbox has none, so with Eco routes on and a TomTom key, TomTom plans them)
-            // (Avoid car trains: TomTom leaves them out properly; Mapbox's routes can't, Resul9704 #176)
-            else -> if ((prefs.b(PreferenceKeys.ROUTE_ECO, false) || prefs.b(PreferenceKeys.AVOID_TRAIN, false)) && hasKey) "tomtom"
-                else if (prefs.mapSource() == "mapbox" && hasMapbox) "mapbox" else if (hasKey) "tomtom" else if (hasMapbox) "mapbox" else ""
-        }
-        // the chosen one isn't working right now (its limit reached, the key refused, an outage): the other one meanwhile
-        val now = System.currentTimeMillis()
-        return when {
-            chosen == "tomtom" && now < ttDownUntil && hasMapbox -> "mapbox"
-            chosen == "mapbox" && now < mbDownUntil && hasKey -> "tomtom"
-            else -> chosen
-        }
-    }
+    val provider: String get() = if (hasMapbox && System.currentTimeMillis() >= mbDownUntil) "mapbox" else ""
 
     /** Until when TomTom / Mapbox is skipped after failing (0 = working). */
     @Volatile private var ttDownUntil = 0L
@@ -548,15 +531,13 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (Vehicle.lorry) for (r in rs) r.lorry = if (p == "mapbox") "partial" else "full"
         }
 
-    private fun routesFromInner(p: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean): List<Route> =
-        if (p == "mapbox") try {
-            val rs = MapboxRest.routes(mbToken, from, to, alternatives, departAtMs, via, headingDeg, quick, !mirrored)
-            // Mapbox couldn't keep off a car train: TomTom's route instead when there's a key (it can), else Mapbox's with the train
-            if (MapboxRest.trainKept && hasKey && prefs.b(PreferenceKeys.AVOID_TRAIN, false)) {
-                try { TomTomRest.routes(apiKey, from, to, alternatives, departAtMs, via, headingDeg, quick).ifEmpty { rs } } catch (x: Exception) { rs }
-            } else rs
+    private fun routesFromInner(p: String, from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean): List<Route> {
+        check(p == "mapbox" && hasMapbox) { "Mapbox routing is unavailable; TomTom routing is temporarily disabled" }
+        return try {
+            // TomTom fallback for avoid-train is deliberately disabled with TomTom routing.
+            MapboxRest.routes(mbToken, from, to, alternatives, departAtMs, via, headingDeg, quick, !mirrored)
         } catch (e: Exception) { noteMbRefused(e); throw e }
-        else TomTomRest.routes(apiKey, from, to, alternatives, departAtMs, via, headingDeg, quick)
+    }
 
     /**
      * Routes from whichever service is set up (see [provider]). With both a TomTom key and a Mapbox token (and Settings leaving the
@@ -612,41 +593,11 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
 
     private fun netRoutesRaw(from: LL, to: LL, alternatives: Boolean, departAtMs: Long, via: List<LL>, headingDeg: Double, quick: Boolean,
                              askBoth: Boolean): List<Route> {
-        val now = System.currentTimeMillis()
-        val both = askBoth && !quick && !frugal && hasKey && hasMapbox && refusedKey != apiKey && prefs.s(PreferenceKeys.DATAPROV, "auto") == "auto" &&
-            !prefs.b(PreferenceKeys.ROUTE_ECO, false) && !prefs.b(PreferenceKeys.AVOID_TRAIN, false) && now >= ttDownUntil && now >= mbDownUntil
-        if (!both) return withBackup { p -> lastRouteProvider = p; routesFrom(p, from, to, alternatives, departAtMs, via, headingDeg, quick) }
-        val mainP = provider
-        val otherP = if (mainP == "mapbox") "tomtom" else "mapbox"
-        // the other service on a thread of its own, so the two are asked at the same time
-        val other = java.util.concurrent.FutureTask<List<Route>>(java.util.concurrent.Callable {
-            try { routesFrom(otherP, from, to, false, departAtMs, via, headingDeg, false) } catch (e: Exception) {
-                // (a refused key or a used-up limit: stop asking that service alongside for an hour, instead of on every route)
-                val m = e.message ?: ""
-                if (m.startsWith("TomTom didn't accept") || m.startsWith("This TomTom key")) ttDownUntil = System.currentTimeMillis() + 3_600_000L
-                emptyList<Route>()
-            }
-        })
-        Thread(other, "routes-$otherP").apply { isDaemon = true }.start()
-        val mine = try {
-            withBackup { p -> lastRouteProvider = p; routesFrom(p, from, to, alternatives, departAtMs, via, headingDeg, quick) }
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) { other.cancel(true); throw e }
-            val theirs = try { other.get(20, java.util.concurrent.TimeUnit.SECONDS) } catch (x: Exception) { emptyList() }
-            if (theirs.isEmpty()) throw e
-            lastRouteProvider = otherP
-            return theirs
+        check(hasMapbox && provider == "mapbox") {
+            "Mapbox routing is unavailable. TomTom routing is temporarily disabled; check your Mapbox token or connection."
         }
-        // the main service has answered: the other gets a few more seconds at most, so nobody waits long for a route
-        val theirs = try { other.get(6, java.util.concurrent.TimeUnit.SECONDS) } catch (x: Exception) { other.cancel(true); emptyList() }
-        val best = theirs.firstOrNull() ?: return mine
-        val top = mine.firstOrNull() ?: run { lastRouteProvider = otherP; return theirs }
-        if (mine.any { sameRoad(it, best) }) return mine
-        // clearly quicker (2 minutes, or 5% on longer trips): it goes first. Otherwise it's offered as another choice
-        return if (best.time < top.time - max(120.0, top.time * 0.05)) {
-            lastRouteProvider = otherP
-            (listOf(best) + mine).take(3)
-        } else mine.take(2) + best
+        lastRouteProvider = "mapbox"
+        return routesFrom("mapbox", from, to, alternatives, departAtMs, via, headingDeg, quick)
     }
 
     /** True when [b] runs along [a] almost all the way (two services' versions of the same route). */
@@ -669,7 +620,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     @Volatile private var lastRouteProvider = ""
 
     /** The departure time was used for the last route (it isn't with every service or route). */
-    private val departApplied: Boolean get() = if (lastRouteProvider == "mapbox") MapboxRest.departApplied else TomTomRest.departApplied
+    private val departApplied: Boolean get() = lastRouteProvider == "mapbox" && MapboxRest.departApplied
 
     /**
      * Place search: Mapbox is the primary source for POIs and addresses. OpenStreetMap is the fallback
@@ -7646,7 +7597,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
      * about shows on the line and in the arrival time; one service alone sometimes said 5 minutes when 15 was nearer the truth).
      */
     private suspend fun tomtomOverlay(cur: Route, at: Double) {
-        if (cur.from != "mapbox" || !hasKey || refusedKey == apiKey || System.currentTimeMillis() < ttDownUntil) return
+        if (true) return // TomTom route/traffic overlay is temporarily disabled with TomTom routing
         if (cur.len - at < 800.0) return
         val i0 = max(0, idxAt(cur, at))
         val pts = cur.pts.subList(min(i0 + 1, cur.pts.size - 1), cur.pts.size)
@@ -7694,7 +7645,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (route !== cur) return@launch
                 rs.firstOrNull()?.let { fresh -> refreshTraffic(cur, fresh, at) }
                 // and TomTom's view of the same road, on a Mapbox route (not with Plus's shared keys: it doubled each refresh)
-                if (!frugal) tomtomOverlay(cur, at)
+                // TomTom traffic overlay is temporarily disabled; refresh traffic from the active Mapbox route only.
             } catch (e: Exception) { }
             finally { trafficBusy = false }
         }
@@ -8701,7 +8652,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         val viaPts = routeVia()
         scope.launch {
             val leave = withContext(Dispatchers.IO) {
-                try { if (hasKey && online()) TomTomRest.departureFor(apiKey, from, d.pos, viaPts, arriveMs) else null } catch (e: Exception) { null }
+                null // Use the active route estimate; TomTom departure-time routing is temporarily disabled.
             } ?: (arriveMs - ((r?.time ?: 1800.0) * 1000).toLong() - 5 * 60_000L)
             val p = PlannedTrip(d, arriveMs, leave)
             planned = p
@@ -8733,7 +8684,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val p = planned ?: break
                 val now = System.currentTimeMillis()
                 if (now > p.arriveBy) { cancelPlanned(); break }
-                if (!refreshed && now > p.leaveBy - 35 * 60_000L && hasKey && online()) {
+                if (!refreshed && now > p.leaveBy - 35 * 60_000L && false) { // TomTom departure-time refresh is temporarily disabled.
                     refreshed = true
                     val from = fix?.pos
                     if (from != null) {
