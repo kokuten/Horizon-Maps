@@ -19,15 +19,53 @@ object ExternalLinks {
     private val atRe = Regex("@(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)")
     private val urlRe = Regex("https?://\\S+")
 
-    /** Text or link carried by an intent, or null when it is not a destination. */
+    /**
+     * Collect textual and URI carriers because Android share targets may use EXTRA_TEXT,
+     * ClipData, Intent.data, or EXTRA_STREAM.
+     */
     fun textOf(i: Intent?): String? {
         if (i == null) return null
-        return when (i.action) {
-            // (NAVIGATE: "navigate to …" from Gemini / Google Assistant on the phone)
-            Intent.ACTION_VIEW, "android.intent.action.NAVIGATE", "androidx.car.app.action.NAVIGATE" -> i.dataString
-            Intent.ACTION_SEND -> listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT)).joinToString("\n").ifBlank { null }
-            else -> null
+        val parts = linkedSetOf<String>()
+        fun add(value: CharSequence?) {
+            value?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
         }
+        when (i.action) {
+            Intent.ACTION_VIEW, "android.intent.action.NAVIGATE", "androidx.car.app.action.NAVIGATE" -> add(i.dataString)
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                add(i.getCharSequenceExtra(Intent.EXTRA_SUBJECT))
+                add(i.getCharSequenceExtra(Intent.EXTRA_TEXT))
+                add(i.getCharSequenceExtra(Intent.EXTRA_HTML_TEXT))
+                add(i.dataString)
+                i.clipData?.let { clip ->
+                    for (index in 0 until clip.itemCount) {
+                        val item = clip.getItemAt(index)
+                        add(item.text)
+                        add(item.htmlText)
+                        item.uri?.toString()?.let { add(it) }
+                    }
+                }
+                when (val stream = i.extras?.get(Intent.EXTRA_STREAM)) {
+                    is android.net.Uri -> add(stream.toString())
+                    is ArrayList<*> -> stream.filterIsInstance<android.net.Uri>().forEach { add(it.toString()) }
+                }
+            }
+            else -> add(i.dataString)
+        }
+        return parts.joinToString("\n").ifBlank { null }
+    }
+
+    /** Payload carrier metadata for diagnostics; payload contents are not logged here. */
+    fun sourceSummary(i: Intent?): String {
+        if (i == null) return "intent=none"
+        val sources = mutableListOf<String>()
+        if (!i.dataString.isNullOrBlank()) sources += "data"
+        if (!i.getCharSequenceExtra(Intent.EXTRA_SUBJECT).isNullOrEmpty()) sources += "subject"
+        if (!i.getCharSequenceExtra(Intent.EXTRA_TEXT).isNullOrEmpty()) sources += "extraText"
+        if (!i.getCharSequenceExtra(Intent.EXTRA_HTML_TEXT).isNullOrEmpty()) sources += "htmlText"
+        i.clipData?.let { clip -> if (clip.itemCount > 0) sources += "clip(${clip.itemCount})" }
+        val stream = i.extras?.get(Intent.EXTRA_STREAM)
+        if (stream != null) sources += "stream(${if (stream is ArrayList<*>) stream.size else 1})"
+        return sources.joinToString(",").ifBlank { "noPayloadCarrier" }
     }
 
     private fun dec(s: String) = try { URLDecoder.decode(s, "UTF-8") } catch (e: Exception) { s }
