@@ -507,11 +507,12 @@ object TomTomRest {
                         val address = item.optJSONObject("address")
                         val position = item.optJSONObject("position")?.optJSONArray("coordinates")
                         val coords = if (position != null && position.length() >= 2) "${position.optDouble(1)},${position.optDouble(0)}" else ""
-                        "id=${item.optString("id")} title=${item.optString("title")} brand=[${brandText}] type=[${typeText}] address=${address?.optString("freeformAddress").orEmpty()} city=${address?.optString("municipality").orEmpty()} pos=$coords"
+                        val distanceM = if (center != null && position != null && position.length() >= 2) Geo.dist(center, LL(position.optDouble(1), position.optDouble(0))).toInt() else -1
+                        "id=${item.optString("id")} title=${item.optString("title")} brand=[${brandText}] type=[${typeText}] address=${address?.optString("freeformAddress").orEmpty()} city=${address?.optString("municipality").orEmpty()} pos=$coords distanceM=$distanceM"
                     }
                     val ctx = BgLog.appCtx
                     if (ctx != null) PoiSearchLog.note(ctx,
-                        "raw query='${query}' appLang=${L.lang} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"} count=${arr.length()}\n" +
+                        "raw query='${query}' appLang=${L.lang} radiusM=$radius center=${center?.let { "${it.lat},${it.lon}" } ?: "none"} count=${arr.length()}\n" +
                             rows.take(20).joinToString("\n")
                     )
                 }
