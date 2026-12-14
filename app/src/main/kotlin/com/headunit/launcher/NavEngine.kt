@@ -5265,7 +5265,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
 
             val original = if (t.pos != null) {
-                Place(t.name, "Shared from another app", t.pos)
+                // A coordinate explicitly supplied by the sharing app is already the destination.
+                // Store it as the route point too, so startRoute() cannot move it through
+                // the generic address-to-street snap (which may select a different road).
+                Place(t.name, "Shared from another app", t.pos).copy(routePos = t.pos)
             } else if (!t.query.isNullOrBlank()) {
                 val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }
