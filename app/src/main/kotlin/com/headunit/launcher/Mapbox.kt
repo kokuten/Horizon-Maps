@@ -911,6 +911,29 @@ object MapboxRest {
     }
 
     /**
+     * A named building at [p], when Mapbox's building vector-tile layer has one.
+     * This is deliberately separate from POI reverse lookup: a shop next door must
+     * not win merely because its POI point is closer than the building label.
+     */
+    fun reverseBuildingName(token: String, p: LL, maxDistance: Double = 25.0): String? = try {
+        val url = String.format(
+            java.util.Locale.US,
+            "$API/v4/mapbox.mapbox-streets-v8/tilequery/%.6f,%.6f.json?radius=%.0f&limit=50&dedupe=true&layers=building&access_token=%s",
+            p.lon, p.lat, maxDistance, enc(token)
+        )
+        val arr = JSONObject(get(url, 8000, 10000)).optJSONArray("features") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { i ->
+            val pr = arr.optJSONObject(i)?.optJSONObject("properties") ?: return@mapNotNull null
+            val distance = pr.optJSONObject("tilequery")?.optDouble("distance", Double.POSITIVE_INFINITY)
+                ?: Double.POSITIVE_INFINITY
+            if (distance > maxDistance) return@mapNotNull null
+            listOf("name_ja", "name", "name:ja").firstNotNullOfOrNull { key ->
+                pr.optString(key).takeIf { it.isNotBlank() && it != "null" }
+            }?.let { it to distance }
+        }.minByOrNull { it.second }?.first
+    } catch (_: Exception) { null }
+
+    /**
      * The named point of interest at a shared coordinate. Search Box reverse lookup includes POIs;
      * keep only a POI very close to the supplied point so a nearby unrelated shop cannot rename it.
      */
