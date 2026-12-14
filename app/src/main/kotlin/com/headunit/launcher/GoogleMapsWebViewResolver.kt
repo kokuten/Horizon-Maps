@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -15,7 +14,6 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.net.URLDecoder
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -39,6 +37,7 @@ object GoogleMapsWebViewResolver {
             var pageFinished = false
             var pollCount = 0
             var pollTask: Runnable? = null
+            var timeoutTask: Runnable? = null
 
             fun cleanUrl(value: String): String = try { URLDecoder.decode(value, "UTF-8") } catch (_: Exception) { value }
 
@@ -53,6 +52,7 @@ object GoogleMapsWebViewResolver {
             fun finish(point: LL?, reason: String) {
                 if (!finished.compareAndSet(false, true)) return
                 pollTask?.let(main::removeCallbacks)
+                timeoutTask?.let(main::removeCallbacks)
                 val host = try { android.net.Uri.parse(lastUrl).host.orEmpty() } catch (_: Exception) { "" }
                 onDiagnostic("ftidWebView result=${if (point != null) "pin" else "none"} reason=$reason host=$host elapsedMs=${System.currentTimeMillis() - startedAt} polls=$pollCount marker3d=${lastUrl.contains("!3d")} marker4d=${lastUrl.contains("!4d")}")
                 try { webView?.stopLoading() } catch (_: Exception) { }
@@ -66,6 +66,7 @@ object GoogleMapsWebViewResolver {
                 main.post {
                     if (finished.compareAndSet(false, true)) {
                         pollTask?.let(main::removeCallbacks)
+                        timeoutTask?.let(main::removeCallbacks)
                         try { webView?.stopLoading() } catch (_: Exception) { }
                         try { (webView?.parent as? ViewGroup)?.removeView(webView) } catch (_: Exception) { }
                         try { webView?.destroy() } catch (_: Exception) { }
@@ -144,6 +145,8 @@ object GoogleMapsWebViewResolver {
                         }
                     }
                     pollTask = poll
+                    timeoutTask = Runnable { finish(null, if (pageFinished) "timeoutAfterPage" else "timeoutLoading") }
+                    main.postDelayed(timeoutTask!!, 20_000L)
                     main.postDelayed(poll, 700L)
                 } catch (e: Throwable) {
                     finish(null, "exception${e.javaClass.simpleName}")
