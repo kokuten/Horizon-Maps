@@ -5270,17 +5270,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                   catch (e: Exception) { null }
                 if (!buildingName.isNullOrBlank()) return place.copy(name = buildingName)
 
-                // The building layer may contain geometry without a name. Fall back to the
-                // nearest nearby POI, retaining its mapped point as the vehicle route endpoint.
-                val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { null }
-                if (poi == null) return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
-                return place.copy(
-                    name = poi.name,
-                    sub = poi.sub.ifBlank { place.sub },
-                    routePos = poi.pos,
-                )
+                // A text share may contain an address but no exact coordinate. Do not replace
+                // that destination with a nearby POI: a neighbouring shop can be returned by
+                // reverse lookup even when the shared address points to another building.
+                return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
             }
 
             val original = if (t.pos != null) {
@@ -5291,8 +5284,21 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             } else if (!t.query.isNullOrBlank()) {
                 val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }
-                val chosen = matches.firstOrNull()
-                SharedDestinationLog.note(ctx, "textResolve count=${matches.size} first=${chosen?.name.orEmpty().take(100)} firstPos=${chosen?.pos?.let { String.format(java.util.Locale.US, "%.6f,%.6f", it.lat, it.lon) } ?: "none"} firstDistM=${chosen?.let { fix?.pos?.let { here -> Geo.dist(here, it.pos).toInt() } } ?: -1}")
+                // When a shared text includes a Japanese street number, require that number
+                // to match a returned address. Never silently navigate to a nearby parcel.
+                val normalizedQuery = java.text.Normalizer.normalize(t.query, java.text.Normalizer.Form.NFKC)
+                    .replace(Regex("〒?\\s*\\d{3}-?\\d{4}"), "")
+                val chome = Regex("(\\d+)丁目\\s*(\\d+)").find(normalizedQuery)
+                val requiredNumbers = if (chome != null) listOf(chome.groupValues[1], chome.groupValues[2])
+                    else Regex("\\d+").findAll(normalizedQuery).map { it.value }.toList().takeLast(1)
+                val eligible = if (requiredNumbers.isEmpty()) matches else matches.filter { candidate ->
+                    val candidateText = java.text.Normalizer.normalize(candidate.name + " " + candidate.sub, java.text.Normalizer.Form.NFKC)
+                        .replace(Regex("〒?\\s*\\d{3}-?\\d{4}"), "")
+                    val candidateNumbers = Regex("\\d+").findAll(candidateText).map { it.value }.toSet()
+                    requiredNumbers.all { it in candidateNumbers }
+                }
+                val chosen = eligible.firstOrNull()
+                SharedDestinationLog.note(ctx, "textResolve count=${matches.size} eligible=${eligible.size} required=${requiredNumbers.joinToString(",")} candidates=${matches.take(8).joinToString(" | ") { "${it.name.take(60)}@${String.format(java.util.Locale.US, "%.6f,%.6f", it.pos.lat, it.pos.lon)}" }} chosen=${chosen?.name.orEmpty().take(100)}")
                 chosen
             } else null
 
