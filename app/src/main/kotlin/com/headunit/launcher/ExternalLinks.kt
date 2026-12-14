@@ -366,6 +366,7 @@ object ExternalLinks {
             if (atRe.containsMatchIn(u) || param(u, "ll") != null || param(u, "center") != null) {
                 android.util.Log.w("ExternalLinks", "Google Maps URL has viewport coordinates; not using them as destination")
             }
+            val ftid = ftidFromUrl(u)
             if (!textFallback.isNullOrBlank()) {
                 if (sharedAddress != null) {
                     val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
@@ -375,7 +376,6 @@ object ExternalLinks {
             }
             // FTID-only Google Maps URLs identify the selected feature but do not expose its coordinates.
             // Inspect the page response for diagnostics only; do not mistake unrelated map coordinates for the POI.
-            val ftid = ftidFromUrl(u)
             if (ftid != null) {
                 onDiagnostic?.invoke("googleMapsFtid=$ftid")
                 if (hostOf(u) == "www.google.com" || hostOf(u) == "maps.google.com") {
