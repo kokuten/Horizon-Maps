@@ -672,153 +672,64 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private val departApplied: Boolean get() = if (lastRouteProvider == "mapbox") MapboxRest.departApplied else TomTomRest.departApplied
 
     /**
-     * Place search. With a TomTom key it's TomTom's search, the same as the original Horizon Nav (fuzzy, finds house numbers near
-     * you as you type), topped up with Mapbox's when TomTom finds little; Settings > Keys & accounts > Search with can pick Mapbox
-     * instead. Without a key it's Mapbox's (with OpenStreetMap's alongside), or OpenStreetMap's alone with neither.
+     * Place search: Mapbox is the primary source for POIs and addresses. OpenStreetMap is the fallback
+     * when Mapbox is unavailable or not configured. TomTom is deliberately not used for place discovery:
+     * its Japan results repeatedly included distant, unrelated matches and missed local businesses.
      */
     /** Counts searches: each new one makes the one before it stale, so it stops instead of finishing lookups nobody will see. */
     @Volatile private var searchGen = 0L
 
-    /** Log the provider origin of ordinary POI/address searches too (not just structured chain searches). */
-    private fun logPoiSearchOrigins(q: String, tomtom: List<Place>, mapbox: List<Place>, displayed: List<Place>, mode: String) {
+    /** Log the origin of place/address searches. */
+    private fun logPoiSearchOrigins(q: String, mapbox: List<Place>, displayed: List<Place>, mode: String) {
         val ctx = BgLog.appCtx ?: return
-        fun matches(a: Place, b: Place): Boolean =
-            a.sameAddress(b) || Geo.dist(a.pos, b.pos) < 15.0 ||
-                (a.name.equals(b.name, true) && Geo.dist(a.pos, b.pos) < 80.0)
         fun rows(source: String, places: List<Place>) = places.take(30).joinToString("\n") {
             "$source name=${it.name} sub=${it.sub} pos=${it.pos.lat},${it.pos.lon}"
         }
         val origins = displayed.take(30).map { result ->
-            val ttHit = tomtom.any { matches(it, result) }
-            val mbHit = mapbox.any { matches(it, result) }
-            "${result.name} source=${when { ttHit && mbHit -> "TomTom+Mapbox"; ttHit -> "TomTom"; mbHit -> "Mapbox"; else -> "unknown" }} pos=${result.pos.lat},${result.pos.lon}"
+            val mbHit = mapbox.any { it.sameAddress(result) || Geo.dist(it.pos, result.pos) < 15.0 ||
+                (it.name.equals(result.name, true) && Geo.dist(it.pos, result.pos) < 80.0) }
+            "${result.name} source=${if (mbHit) "Mapbox" else "OpenStreetMap/other"} pos=${result.pos.lat},${result.pos.lon}"
         }
-        PoiSearchLog.note(ctx, "search query='$q' mode=$mode TomTom=${tomtom.size} Mapbox=${mapbox.size} final=${displayed.size}\n" +
-            rows("TomTom", tomtom) + "\n" + rows("Mapbox", mapbox) + "\nDisplayed:\n" + origins.joinToString("\n"))
+        PoiSearchLog.note(ctx, "search query='$q' mode=$mode Mapbox=${mapbox.size} final=${displayed.size}\n" +
+            rows("Mapbox", mapbox) + "\nDisplayed:\n" + origins.joinToString("\n"))
     }
+
     private fun netGeocode(country: String, q: String, near: LL?, typed: Boolean = false, gen: Long = -1L, forceAddressSearch: Boolean = false): List<Place> {
-        // (gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale)
+        // gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale.
         val stale = { gen >= 0 && gen != searchGen }
-        // search follows Keys & accounts > Routes, search and traffic > Use (the separate "Search with" setting was folded into
-        // it): Mapbox picks Mapbox's search, while Mapbox is working; Auto and TomTom ask TomTom with Mapbox's alongside, as before
-        val with = if (prefs.s(PreferenceKeys.DATAPROV, "auto") == "mapbox" && hasMapbox && System.currentTimeMillis() >= mbDownUntil) "mapbox" else "auto"
-        val tomtomOk = hasKey && refusedKey != apiKey && System.currentTimeMillis() >= ttDownUntil
-        if (tomtomOk && (with == "tomtom" || (with == "auto") || !hasMapbox)) {
-            // with a Mapbox token too, both are asked at the same time and their results put together (jvricardo1, #192: TomTom
-            // found streets of the same name further away, and Mapbox, which had the nearest one, was only asked when TomTom
-            // found fewer than 4). TomTom's still come first; the same place from both is listed once, and exact matches go
-            // nearest first (rankResults)
-            val askMapbox = { java.util.concurrent.CompletableFuture.supplyAsync {
-                try { MapboxRest.geocode(mbToken, country, q, near, stale) } catch (e: Throwable) { emptyList<Place>() }
-            } }
-            // (Plus, where every search is paid for: TomTom first, and Mapbox only if TomTom found fewer than 4, so most searches cost one call, not two)
-            val mbFirst = if (hasMapbox && !Plus.offered) askMapbox() else null
-            val tt = try { TomTomRest.geocode(apiKey, country, q, near, typed) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) { mbFirst?.cancel(true); throw e }; null }
-            // TomTom refused the search (a key without the Search API, the daily limit): said once a session, as the results
-            // otherwise just look thin
-            TomTomRest.lastSearchError?.let { err -> if (!ttSearchWarned) { ttSearchWarned = true; scope.launch { toast(L.t("TomTom search didn't work: {0}", err.take(160)), 8000) } } }
-            if (stale()) { mbFirst?.cancel(true); return emptyList() }
-            // Structured brand searches can have a Japanese local name in Mapbox even when
-            // TomTom's matching POI is indexed only under its English name. Merge only Mapbox
-            // results whose displayed name actually identifies the requested chain: never let
-            // fuzzy geographic results (e.g. Kuwana itself) leak into a POI search.
-            if (!forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) {
-                val brandAliases = when {
-                    listOf("バーガーキング", "burger king", "burgerking").any { q.contains(it, true) } ->
-                        listOf("バーガーキング", "burger king", "burgerking")
-                    listOf("マクドナルド", "マック", "mcdonald").any { q.contains(it, true) } ->
-                        listOf("マクドナルド", "マック", "mcdonald")
-                    listOf("スターバックス", "スタバ", "starbucks").any { q.contains(it, true) } ->
-                        listOf("スターバックス", "スタバ", "starbucks")
-                    listOf("ケンタッキー", "kfc", "kentucky fried chicken").any { q.contains(it, true) } ->
-                        listOf("ケンタッキー", "kfc", "kentucky fried chicken")
-                    listOf("映画館", "シネマ", "cinema", "movie theater", "movie theatre").any { q.contains(it, true) } ->
-                        listOf("映画館", "シネマ", "イオンシネマ", "aeon cinema", "cinema", "movie theater", "movie theatre")
-                    else -> emptyList()
-                }
-                if (brandAliases.isEmpty() || mbFirst == null) {
-                    mbFirst?.cancel(true)
-                    return tt ?: emptyList()
-                }
-                val mbEnd = System.currentTimeMillis() + 4_000L
-                while (!mbFirst.isDone && !stale() && System.currentTimeMillis() < mbEnd) {
-                    try { mbFirst.get(200L, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                    catch (e: java.util.concurrent.TimeoutException) { }
-                    catch (e: Exception) { break }
-                }
-                if (stale()) { mbFirst.cancel(true); return emptyList() }
-                val mb = try { mbFirst.get(1L, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                    catch (e: Exception) { mbFirst.cancel(true); emptyList() }
-                val out = ArrayList(tt ?: emptyList())
-                val mapboxMatches = ArrayList<Place>()
-                for (p in mb) {
-                    if (brandAliases.none { p.name.contains(it, true) }) continue
-                    mapboxMatches += p
-                    val same = out.indexOfFirst { Geo.dist(it.pos, p.pos) < 120.0 }
-                    if (same >= 0) {
-                        val oldPlace = out[same]
-                        val oldJapanese = Regex("[ぁ-んァ-ヶ一-龯]").containsMatchIn(oldPlace.name)
-                        val newJapanese = Regex("[ぁ-んァ-ヶ一-龯]").containsMatchIn(p.name)
-                        if (newJapanese && !oldJapanese) out[same] = p
-                    } else {
-                        out += p
-                    }
-                }
-                // Record the origin of the actual displayed results. TomTom's raw response is logged
-                // separately; this shows whether a branch came from TomTom, Mapbox, or both.
-                BgLog.appCtx?.let { ctx ->
-                    fun rows(source: String, places: List<Place>) = places.take(15).joinToString("\n") {
-                        "$source name=${it.name} pos=${it.pos.lat},${it.pos.lon}"
-                    }
-                    val origins = out.take(15).map { result ->
-                        val ttHit = (tt ?: emptyList()).any { Geo.dist(it.pos, result.pos) < 120.0 }
-                        val mbHit = mapboxMatches.any { Geo.dist(it.pos, result.pos) < 120.0 }
-                        "${result.name} source=${when { ttHit && mbHit -> "TomTom+Mapbox"; ttHit -> "TomTom"; mbHit -> "Mapbox"; else -> "unknown" }} pos=${result.pos.lat},${result.pos.lon}"
-                    }
-                    PoiSearchLog.note(ctx, "merged brand query='$q' TomTom=${tt?.size ?: -1} MapboxRaw=${mb.size} MapboxBrandMatches=${mapboxMatches.size} final=${out.size}\n" +
-                        rows("TomTom", tt ?: emptyList()) + "\n" + rows("Mapbox", mapboxMatches) + "\nDisplayed:\n" + origins.joinToString("\n"))
-                }
-                return out
-            }
-            val mbJob = mbFirst ?: if (Plus.offered && hasMapbox && (tt?.size ?: 0) < 4) askMapbox() else null
-            if (mbJob == null) {
-                val result = tt ?: OsmSearch.geocode(country, q, near)
-                logPoiSearchOrigins(q, tt ?: emptyList(), emptyList(), result, if (tt == null) "TomTom unavailable; OSM fallback" else "TomTom only; Mapbox not queried")
-                return result
-            }
-            // (Mapbox is given a few seconds more at most: TomTom's results aren't held up for long by a slow answer; and no wait at
-            // all once a newer search has replaced this one)
-            val mbEnd = System.currentTimeMillis() + (if (tt.isNullOrEmpty()) 10_000L else 4_000L)
-            while (!mbJob.isDone && !stale() && System.currentTimeMillis() < mbEnd) try { mbJob.get(200L, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: java.util.concurrent.TimeoutException) { } catch (e: Exception) { break }
-            if (stale()) { mbJob.cancel(true); return emptyList() }
-            val mb = try { mbJob.get(1L, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { mbJob.cancel(true); emptyList() }
-            val out = ArrayList(tt ?: emptyList())
-            for (p in mb) {
-                // the same house from both: listed once, in TomTom's place, with Mapbox's wording (it has the postcode) unless only
-                // TomTom's has the point on the street
-                val same = out.indexOfFirst { it.sameAddress(p) }
-                if (same >= 0) { if (p.onStreet || !out[same].onStreet) out[same] = p; continue }
-                if (out.none { (it.name.equals(p.name, true) && Geo.dist(it.pos, p.pos) < 80) || Geo.dist(it.pos, p.pos) < 15 }) out += p
-            }
-            logPoiSearchOrigins(q, tt ?: emptyList(), mb, out, "TomTom+Mapbox")
-            return out
-        }
         if (hasMapbox) {
-            val r = MapboxRest.geocode(mbToken, country, q, near, stale)
+            val mapbox = try { MapboxRest.geocode(mbToken, country, q, near, stale) }
+                catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    emptyList()
+                }
             if (stale()) return emptyList()
-            if (r.isEmpty()) MapboxRest.lastError?.let { err -> scope.launch { toast(L.t("Mapbox search didn't work: {0}", err.take(120)), 6000) } }
-            logPoiSearchOrigins(q, emptyList(), r, r, "Mapbox only")
-            return r
+            if (mapbox.isEmpty()) {
+                MapboxRest.lastError?.let { err ->
+                    scope.launch { toast(L.t("Mapbox search didn't work: {0}", err.take(120)), 6000) }
+                }
+            }
+            // Mapbox's geocoder already combines business/POI, address and OpenStreetMap fallback results.
+            // If it cannot answer at all, use the free OSM search rather than reintroducing TomTom's noisy results.
+            val result = if (mapbox.isNotEmpty()) mapbox else try {
+                OsmSearch.geocode(country, q, near, typed)
+            } catch (e: Exception) { emptyList() }
+            if (stale()) return emptyList()
+            logPoiSearchOrigins(q, mapbox, result, if (mapbox.isNotEmpty()) "Mapbox only" else "OpenStreetMap fallback")
+            return result
         }
-        // no key or token: OpenStreetMap's free search
-        return OsmSearch.geocode(country, q, near, typed)
+        val result = try { OsmSearch.geocode(country, q, near, typed) } catch (e: Exception) { emptyList() }
+        if (stale()) return emptyList()
+        logPoiSearchOrigins(q, emptyList(), result, "OpenStreetMap only")
+        return result
     }
 
-    private var ttSearchWarned = false
-
-    /** Places of a kind nearby from whichever service is set up. */
+    /** Nearby category search: Mapbox first, with OpenStreetMap as the fallback; never TomTom. */
     private fun netPoiNearby(kind: String, c: LL, radius: Int): List<Nearby> =
-        withBackup { p -> if (p == "mapbox") MapboxRest.poiNearby(mbToken, kind, c, radius) else TomTomRest.poiNearby(apiKey, kind, c, radius) }
+        if (hasMapbox) {
+            try { MapboxRest.poiNearby(mbToken, kind, c, radius) }
+            catch (e: Exception) { Overpass.nearby(kind, c, radius) }
+        } else Overpass.nearby(kind, c, radius)
 
     // ---- internals ----
     private var tts: TextToSpeech? = null
@@ -2201,7 +2112,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             if (limitInfo.isNotBlank()) appendLine("Speed limit last shown: $limitInfo")
             try { RouteEnds.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Last routes ended:"); append(it) } } catch (e: Throwable) { }
             try { com.headunit.launcher.car.CarCardLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Car search card closed:"); append(it) } } catch (e: Throwable) { }
-            try { PoiSearchLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("TomTom POI search diagnostics:"); append(it) } } catch (e: Throwable) { }
+            try { PoiSearchLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Place search diagnostics:"); append(it) } } catch (e: Throwable) { }
             try { GuideLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Guidance on the route:"); append(it) } } catch (e: Throwable) { }
             try { SoundLog.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Music lowered and given back:"); append(it) } } catch (e: Throwable) { }
             try { NetHealth.text(ctx).takeIf { it.isNotBlank() }?.let { appendLine(); appendLine("Connection problems:"); append(it) } } catch (e: Throwable) { }
