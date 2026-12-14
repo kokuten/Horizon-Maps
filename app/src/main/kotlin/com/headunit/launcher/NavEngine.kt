@@ -5244,6 +5244,9 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     Regex("(〒?\\s*\\d{3}-?\\d{4}|\\d+丁目|\\d+番地|\\d+[-ー－]\\d+)").containsMatchIn(v)
             }
             suspend fun withDisplayName(place: Place): Place {
+                // A coordinate supplied by the sharing app is authoritative. Do not let a nearby
+                // reverse-geocoded POI (which may be an adjacent shop) replace its label or route point.
+                if (t.pos != null) return place
                 if (!hasMapbox || !online()) {
                     return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
                 }
