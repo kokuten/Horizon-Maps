@@ -19,6 +19,60 @@ object ExternalLinks {
     private val atRe = Regex("@(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)")
     private val urlRe = Regex("https?://\\S+")
 
+    // Google Maps' FTID identifies a feature, but is not a Places API place_id.
+    // Keep it separate from coordinates: never derive lat/lng from the hexadecimal ID.
+    private val ftidRe = Regex("""!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)""")
+
+    /** Extracts the Google Maps feature identifier (FTID), not a Places API place_id. */
+    internal fun ftidFromUrl(value: String): String? {
+        val decoded = try { URLDecoder.decode(value, "UTF-8") } catch (_: Exception) { value }
+        return ftidRe.find(decoded)?.groupValues?.getOrNull(1)
+    }
+
+    /**
+     * Diagnostic-only inspection of the Google Maps HTML response.
+     * The response is deliberately NOT used to set a destination: until a coordinate pair can
+     * be tied unambiguously to this FTID, selecting one could send the driver to the wrong place.
+     * Called from the existing Dispatchers.IO share handler.
+     */
+    private fun inspectGoogleMapsHtml(url: String, ftid: String): String {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                setRequestProperty("Accept-Language", "ja-JP,ja;q=0.9,en;q=0.5")
+                setRequestProperty("Accept-Encoding", "identity")
+            }
+            val status = connection.responseCode
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val bytes = stream?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (total < 1_048_576) {
+                    val n = input.read(buffer, 0, minOf(buffer.size, 1_048_576 - total))
+                    if (n <= 0) break
+                    out.write(buffer, 0, n)
+                    total += n
+                }
+                out.toByteArray()
+            } ?: ByteArray(0)
+            val body = String(bytes, Charsets.UTF_8)
+            val pairedCoordinates = placeRe.findAll(body).count()
+            val hasFtid = body.contains(ftid, ignoreCase = true)
+            "ftidHtml status=$status type=${connection.contentType.orEmpty().take(80)} bytes=${bytes.size} truncated=${bytes.size >= 1_048_576} ftidInHtml=$hasFtid placeCoordPairs=$pairedCoordinates marker3d=${Regex("!3d").findAll(body).count()} marker4d=${Regex("!4d").findAll(body).count()}"
+        } catch (e: Exception) {
+            "ftidHtml error=${e.javaClass.simpleName}"
+        } finally {
+            try { connection?.disconnect() } catch (_: Exception) { }
+        }
+    }
+
     /**
      * Collect textual and URI carriers because Android share targets may use EXTRA_TEXT,
      * ClipData, Intent.data, or EXTRA_STREAM.
@@ -227,6 +281,15 @@ object ExternalLinks {
                     return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
                 }
                 return SharedTarget(null, name.ifBlank { textFallback }, textFallback)
+            }
+            // FTID-only Google Maps URLs identify the selected feature but do not expose its coordinates.
+            // Inspect the page response for diagnostics only; do not mistake unrelated map coordinates for the POI.
+            val ftid = ftidFromUrl(u)
+            if (ftid != null) {
+                onDiagnostic?.invoke("googleMapsFtid=$ftid")
+                if (hostOf(u) == "www.google.com" || hostOf(u) == "maps.google.com") {
+                    onDiagnostic?.invoke(inspectGoogleMapsHtml(u, ftid))
+                }
             }
             // Address lookup is only a fallback when the URL contains no usable coordinate.
             if (sharedAddress != null) {
