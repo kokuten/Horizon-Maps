@@ -9,6 +9,20 @@ import org.junit.Test
 
 /** Navigation links from Gemini / Google Assistant: "navigate to …" replaces the destination, "add a stop at …" doesn't. */
 class ExternalLinksTest {
+    @Test fun extractsGoogleMapsFtidWithoutTreatingItAsCoordinates() {
+        assertEquals(
+            "0x6003aff16d96e6bd:0x8e14a373419fc311",
+            ExternalLinks.ftidFromUrl("https://www.google.com/maps/place/Test/data=!4m2!3m1!1s0x6003aff16d96e6bd:0x8e14a373419fc311!18m1!1e1")
+        )
+    }
+
+    @Test fun extractsEncodedGoogleMapsFtid() {
+        assertEquals(
+            "0x600397006341cdcd:0x92415a87a1200c41",
+            ExternalLinks.ftidFromUrl("https://www.google.com/maps/place/Test/data%3D!4m2!3m1!1s0x600397006341cdcd:0x92415a87a1200c41")
+        )
+    }
+
     @Test fun plainNavigationIsNotAStop() {
         val t = ExternalLinks.parse("geo:0,0?q=Googleplex")
         assertNotNull(t)
