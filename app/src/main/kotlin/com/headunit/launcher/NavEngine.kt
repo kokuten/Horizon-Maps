@@ -8653,7 +8653,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     private fun watchPlanned() {
         plannedJob?.cancel()
         plannedJob = scope.launch {
-            var warned10 = false; var warned0 = false; var refreshed = false
+            var warned10 = false; var warned0 = false
             while (true) {
                 val p = planned ?: break
                 val now = System.currentTimeMillis()
