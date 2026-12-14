@@ -315,10 +315,12 @@ class MainActivity : ComponentActivity() {
         // the Close button on the notification (desko1973, #439): as Close Horizon Nav in the app's menu
         if (i?.action == NavService.ACTION_CLOSE) { closeApp(); return }
         val text = ExternalLinks.textOf(i) ?: return
+        SharedDestinationLog.note(applicationContext, "incoming action=${i?.action.orEmpty()} data=${i?.data?.scheme ?: ""}://${i?.data?.host ?: ""}${i?.data?.path.orEmpty().take(100)} textChars=${text.length}")
         // a destination from a voice assistant (Gemini, Google Assistant): its route choice waits for a tap
         val fromAssistant = i?.action == "android.intent.action.NAVIGATE" || i?.dataString?.startsWith("google.navigation:") == true
         lifecycleScope.launch {
             val t = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ExternalLinks.parse(text) } } catch (e: Exception) { null }
+            SharedDestinationLog.note(applicationContext, "parsed=${t != null} pos=${t?.pos?.let { String.format(java.util.Locale.US, \"%.6f,%.6f\", it.lat, it.lon) } ?: \"none\"} name=${t?.name.orEmpty().take(100)} query=${t?.query.orEmpty().take(140)} addStop=${t?.addStop}")
             // wait (briefly) for a first position so the route can start from where you are
             var n = 0
             while (t?.pos != null && engine.fix == null && n < 20) { kotlinx.coroutines.delay(500); n++ }
