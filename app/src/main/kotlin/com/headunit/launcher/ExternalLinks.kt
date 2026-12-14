@@ -125,6 +125,46 @@ object ExternalLinks {
     }
 
     /**
+     * The second 64-bit half of a Maps FTID is also its decimal CID.
+     * Probe the legacy cid deep link as a separate route; it may resolve differently from ?ftid=.
+     */
+    private fun resolveCidRedirect(ftid: String): Pair<LL?, String> {
+        val hexCid = ftid.substringAfter(':', "")
+        val cid = try { hexCid.removePrefix("0x").toULong(16).toString() } catch (_: Exception) { return null to "cidRedirect invalidCid" }
+        val target = "https://www.google.com/maps?cid=$cid"
+        val attempts = mutableListOf<String>()
+        for (method in listOf("HEAD", "GET")) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(target).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    requestMethod = method
+                    connectTimeout = 5000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                    setRequestProperty("Accept-Language", "ja-JP,ja;q=0.9,en;q=0.5")
+                }
+                val status = connection.responseCode
+                val finalUrl = connection.url.toString()
+                val decodedFinal = try { URLDecoder.decode(finalUrl, "UTF-8") } catch (_: Exception) { finalUrl }
+                val pin = placeRe.find(decodedFinal)?.let { m ->
+                    val lat = m.groupValues[1].toDoubleOrNull()
+                    val lng = m.groupValues[2].toDoubleOrNull()
+                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0 && (lat != 0.0 || lng != 0.0)) LL(lat, lng) else null
+                }
+                attempts += "$method status=$status finalHost=${hostOf(finalUrl)} pin=${pin != null} finalUrl=${debugUrl(finalUrl)}"
+                if (pin != null) return pin to "cidRedirect cid=$cid ${attempts.joinToString(" | ")}"
+            } catch (e: Exception) {
+                attempts += "$method error=${e.javaClass.simpleName}"
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) { }
+            }
+        }
+        return null to "cidRedirect cid=$cid ${attempts.joinToString(" | ")}"
+    }
+
+    /**
      * Collect textual and URI carriers because Android share targets may use EXTRA_TEXT,
      * ClipData, Intent.data, or EXTRA_STREAM.
      */
@@ -343,6 +383,11 @@ object ExternalLinks {
                     onDiagnostic?.invoke(redirectDiagnostic)
                     if (redirectPoint != null) {
                         return SharedTarget(redirectPoint, sharedName ?: name.ifBlank { "Shared location" }, null)
+                    }
+                    val (cidPoint, cidDiagnostic) = resolveCidRedirect(ftid)
+                    onDiagnostic?.invoke(cidDiagnostic)
+                    if (cidPoint != null) {
+                        return SharedTarget(cidPoint, sharedName ?: name.ifBlank { "Shared location" }, null)
                     }
                     onDiagnostic?.invoke(inspectGoogleMapsHtml(u, ftid))
                 }
