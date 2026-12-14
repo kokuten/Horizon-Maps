@@ -87,20 +87,30 @@ object ExternalLinks {
         return LL(a, b)
     }
 
-    /** Follows a short link's redirects to the full Google Maps address (blocking, needs signal). */
+    /** Follows Google Maps short-link redirects (blocking; called from Dispatchers.IO). */
     private fun expand(url: String): String {
         var u = url
         repeat(5) {
             val host = try { URL(u).host.lowercase() } catch (e: Exception) { return u }
-            if (!(host.endsWith("goo.gl") || host == "g.co")) return u
-            val c = URL(u).also { com.headunit.launcher.Net.check() }.openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false
-            c.connectTimeout = 8000; c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) HorizonNav/1.0")
-            val loc = c.getHeaderField("Location")
-            c.disconnect()
-            if (loc.isNullOrBlank()) return u
-            u = if (loc.startsWith("http")) loc else URL(URL(u), loc).toString()
+            val isGoogleShortHost = host == "goo.gl" || host.endsWith(".goo.gl") || host == "g.co"
+            if (!isGoogleShortHost) return u
+            val c = try { URL(u).openConnection() as HttpURLConnection } catch (e: Exception) { return u }
+            try {
+                c.instanceFollowRedirects = false
+                c.requestMethod = "GET"
+                c.connectTimeout = 5000
+                c.readTimeout = 5000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) HorizonNav/1.0")
+                c.setRequestProperty("Range", "bytes=0-0")
+                val status = c.responseCode
+                if (status !in listOf(301, 302, 303, 307, 308)) return u
+                val loc = c.getHeaderField("Location")?.takeIf { it.isNotBlank() } ?: return u
+                u = try { URL(URL(u), loc).toString() } catch (e: Exception) { return u }
+            } catch (e: Exception) {
+                return u
+            } finally {
+                try { c.disconnect() } catch (_: Exception) { }
+            }
         }
         return u
     }
@@ -149,14 +159,16 @@ object ExternalLinks {
             var textFallback: String? = null
             // geocode is used by some Google Maps URL variants; it may be percent-encoded (param() decodes it).
             // Prefer it before text-oriented query parameters so the exact shared coordinate wins.
-            for (k in listOf("geocode", "daddr", "destination", "q", "query", "ll", "center")) {
+            for (k in listOf("geocode", "daddr", "destination", "q", "query")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
                 if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
-                if (textFallback == null && k != "ll" && k != "center") textFallback = v
+                if (textFallback == null) textFallback = v
             }
-            atRe.find(u)?.let { m ->
-                return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
+            // @lat,lng, ll= and center= commonly describe the map viewport, not the selected POI.
+            // Do not silently route to the map centre; use the shared address/name fallback instead.
+            if (atRe.containsMatchIn(u) || param(u, "ll") != null || param(u, "center") != null) {
+                android.util.Log.w("ExternalLinks", "Google Maps URL has viewport coordinates; not using them as destination")
             }
             if (!textFallback.isNullOrBlank()) {
                 if (sharedAddress != null) {
