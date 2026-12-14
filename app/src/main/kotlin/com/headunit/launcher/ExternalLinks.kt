@@ -86,6 +86,45 @@ object ExternalLinks {
     }
 
     /**
+     * Resolve an FTID through Google's own Maps URL handler.
+     * Try HEAD first, then GET; only accept an exact !3d/!4d pin coordinate in the final URL.
+     * The viewport (@lat,lng) and coordinates merely found in HTML are never accepted here.
+     */
+    private fun resolveFtidRedirect(ftid: String): Pair<LL?, String> {
+        val target = "https://www.google.com/maps?ftid=$ftid"
+        val attempts = mutableListOf<String>()
+        for (method in listOf("HEAD", "GET")) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(target).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    requestMethod = method
+                    connectTimeout = 5000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                    setRequestProperty("Accept-Language", "ja-JP,ja;q=0.9,en;q=0.5")
+                }
+                val status = connection.responseCode
+                val finalUrl = connection.url.toString()
+                val decodedFinal = try { URLDecoder.decode(finalUrl, "UTF-8") } catch (_: Exception) { finalUrl }
+                val pin = placeRe.find(decodedFinal)?.let { m ->
+                    val lat = m.groupValues[1].toDoubleOrNull()
+                    val lng = m.groupValues[2].toDoubleOrNull()
+                    if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0 && (lat != 0.0 || lng != 0.0)) LL(lat, lng) else null
+                }
+                attempts += "$method status=$status finalHost=${hostOf(finalUrl)} pin=${pin != null} finalUrl=${debugUrl(finalUrl)}"
+                if (pin != null) return pin to "ftidRedirect ${attempts.joinToString(" | ")}"
+            } catch (e: Exception) {
+                attempts += "$method error=${e.javaClass.simpleName}"
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) { }
+            }
+        }
+        return null to "ftidRedirect ${attempts.joinToString(" | ")}"
+    }
+
+    /**
      * Collect textual and URI carriers because Android share targets may use EXTRA_TEXT,
      * ClipData, Intent.data, or EXTRA_STREAM.
      */
@@ -300,6 +339,11 @@ object ExternalLinks {
             if (ftid != null) {
                 onDiagnostic?.invoke("googleMapsFtid=$ftid")
                 if (hostOf(u) == "www.google.com" || hostOf(u) == "maps.google.com") {
+                    val (redirectPoint, redirectDiagnostic) = resolveFtidRedirect(ftid)
+                    onDiagnostic?.invoke(redirectDiagnostic)
+                    if (redirectPoint != null) {
+                        return SharedTarget(redirectPoint, sharedName ?: name.ifBlank { "Shared location" }, null)
+                    }
                     onDiagnostic?.invoke(inspectGoogleMapsHtml(u, ftid))
                 }
             }
