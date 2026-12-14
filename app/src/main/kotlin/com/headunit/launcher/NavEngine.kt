@@ -7596,33 +7596,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
      * coloured with whichever service says it's worse, and the time left is the longer of the two (so a jam either one knows
      * about shows on the line and in the arrival time; one service alone sometimes said 5 minutes when 15 was nearer the truth).
      */
-    private suspend fun tomtomOverlay(cur: Route, at: Double) {
-        if (true) return // TomTom route/traffic overlay is temporarily disabled with TomTom routing
-        if (cur.len - at < 800.0) return
-        val i0 = max(0, idxAt(cur, at))
-        val pts = cur.pts.subList(min(i0 + 1, cur.pts.size - 1), cur.pts.size)
-        val start = pointAt(cur, at).first
-        val tt = withContext(Dispatchers.IO) { try { TomTomRest.timeAlong(apiKey, listOf(start) + pts) } catch (e: Exception) { null } } ?: return
-        if (route !== cur) return
-        val span = cur.len - at
-        val scale = if (tt.len > 0) span / tt.len else 1.0
-        ttTiming = TtTiming(cur, at, span, max(0.0, tt.time - tt.delay), tt.delays.map { DelaySeg(at + it.off * scale, at + it.end * scale, it.secs) })
-        if (tt.sev.isEmpty() || cur.sev.isEmpty()) return
-        val base = ownOf(cur).copyOf()
-        for (i in max(0, i0) until cur.sev.size) {
-            if (i + 1 >= cur.cum.size) break
-            val x = ((cur.cum[i] + cur.cum[i + 1]) / 2.0 - at) / scale
-            if (x < 0) continue
-            var j = java.util.Arrays.binarySearch(tt.cum, x)
-            if (j < 0) j = -j - 2
-            j = j.coerceIn(0, tt.sev.size - 1)
-            if (tt.sev[j] > base[i]) base[i] = tt.sev[j]
-        }
-        sevBase = base.copyOf(); sevBaseRoute = cur
-        System.arraycopy(base, 0, cur.sev, 0, base.size)
-        try { applyIncidentSev(cur, incMatches) } catch (e: Exception) { }
-        lastDraw = 0L
-    }
+    // TomTom's route-based traffic overlay is disabled while TomTom routing is paused.
 
     /** Every few minutes asks TomTom for the same trip again, so the amber/red road and the time left follow the traffic as it changes. */
     private fun checkTraffic(cur: Route) {
@@ -7645,7 +7619,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (route !== cur) return@launch
                 rs.firstOrNull()?.let { fresh -> refreshTraffic(cur, fresh, at) }
                 // and TomTom's view of the same road, on a Mapbox route (not with Plus's shared keys: it doubled each refresh)
-                // TomTom traffic overlay is temporarily disabled; refresh traffic from the active Mapbox route only.
+                // Refresh traffic from the active Mapbox route only.
             } catch (e: Exception) { }
             finally { trafficBusy = false }
         }
@@ -8684,14 +8658,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val p = planned ?: break
                 val now = System.currentTimeMillis()
                 if (now > p.arriveBy) { cancelPlanned(); break }
-                if (!refreshed && now > p.leaveBy - 35 * 60_000L && false) { // TomTom departure-time refresh is temporarily disabled.
-                    refreshed = true
-                    val from = fix?.pos
-                    if (from != null) {
-                        val l = withContext(Dispatchers.IO) { try { TomTomRest.departureFor(apiKey, from, p.dest.pos, emptyList(), p.arriveBy) } catch (e: Exception) { null } }
-                        if (l != null && planned === p) { planned = PlannedTrip(p.dest, p.arriveBy, l); savePlanned() }
-                    }
-                }
+                // TomTom departure-time refresh is disabled; keep the route-based leave-time estimate.
+
                 val cur = planned ?: break
                 val busyDriving = route != null && !previewing
                 if (!busyDriving && !warned10 && now >= cur.leaveBy - 10 * 60_000L && now < cur.leaveBy) {
