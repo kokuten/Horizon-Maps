@@ -733,8 +733,10 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val mb = try { mbFirst.get(1L, java.util.concurrent.TimeUnit.MILLISECONDS) }
                     catch (e: Exception) { mbFirst.cancel(true); emptyList() }
                 val out = ArrayList(tt ?: emptyList())
+                val mapboxMatches = ArrayList<Place>()
                 for (p in mb) {
                     if (brandAliases.none { p.name.contains(it, true) }) continue
+                    mapboxMatches += p
                     val same = out.indexOfFirst { Geo.dist(it.pos, p.pos) < 120.0 }
                     if (same >= 0) {
                         val oldPlace = out[same]
@@ -744,6 +746,20 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     } else {
                         out += p
                     }
+                }
+                // Record the origin of the actual displayed results. TomTom's raw response is logged
+                // separately; this shows whether a branch came from TomTom, Mapbox, or both.
+                BgLog.appCtx?.let { ctx ->
+                    fun rows(source: String, places: List<Place>) = places.take(15).joinToString("\n") {
+                        "$source name=${it.name} pos=${it.pos.lat},${it.pos.lon}"
+                    }
+                    val origins = out.take(15).map { result ->
+                        val ttHit = (tt ?: emptyList()).any { Geo.dist(it.pos, result.pos) < 120.0 }
+                        val mbHit = mapboxMatches.any { Geo.dist(it.pos, result.pos) < 120.0 }
+                        "${result.name} source=${when { ttHit && mbHit -> "TomTom+Mapbox"; ttHit -> "TomTom"; mbHit -> "Mapbox"; else -> "unknown" }} pos=${result.pos.lat},${result.pos.lon}"
+                    }
+                    PoiSearchLog.note(ctx, "merged brand query='$q' TomTom=${tt?.size ?: -1} MapboxRaw=${mb.size} MapboxBrandMatches=${mapboxMatches.size} final=${out.size}\n" +
+                        rows("TomTom", tt ?: emptyList()) + "\n" + rows("Mapbox", mapboxMatches) + "\nDisplayed:\n" + origins.joinToString("\n"))
                 }
                 return out
             }
@@ -5333,31 +5349,46 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
     /** Not a rest stop, picnic or play area, lay-by or car park (by its name, for search services that don't say which it is). */
     private val notServices = Regex("apartment|flats|residen|picnic|play|rest ?area|rest stop|lay-?by|toilet|viewpoint|car ?park|parking|rastplatz|parkplatz|aire de repos|aire de pique|area di sosta|área de descanso|rustplaats|parkeerplaats", RegexOption.IGNORE_CASE)
 
-    /** A destination shared from another app: coordinates route straight away; names and addresses are resolved and routed. */
+    /** A destination shared from another app: keep its exact point, but prefer a known POI name for an address pin. */
     fun openShared(t: SharedTarget) {
         externalTick++
-        val p = t.pos
-        if (p != null) {
-            val pl = Place(t.name, "Shared from another app", p)
-            // "add a stop at …" while driving: the next stop, keeping where you're going
-            if (t.addStop && driving()) { addStop(pl, next = true); return }
-            startRoute(pl)
-            try { RouteSync.offerToCar(this, pl) } catch (e: Exception) { }
-        } else if (!t.query.isNullOrBlank()) {
-            // A shared address/name is an explicit destination hand-off, not a request to fill the search box.
-            // Resolve it in the background and start guidance with the best ranked match, like a navigation assistant.
-            scope.launch {
+        scope.launch {
+            fun looksLikeAddress(label: String): Boolean {
+                val v = label.trim()
+                return v.isBlank() || v.equals("Shared location", true) ||
+                    Regex("(〒?\\s*\\d{3}-?\\d{4}|\\d+丁目|\\d+番地|\\d+[-ー－]\\d+)").containsMatchIn(v)
+            }
+            suspend fun withDisplayName(place: Place): Place {
+                // A name already supplied by Google Maps wins. Only reverse-resolve address/generic labels.
+                if (!looksLikeAddress(t.name) && !looksLikeAddress(place.name)) {
+                    return if (t.name.isNotBlank() && t.name != "Shared location") place.copy(name = t.name) else place
+                }
+                if (!hasMapbox || !online()) return place
+                val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { null }
+                return if (poi != null) place.copy(name = poi.name, sub = poi.sub.ifBlank { place.sub }) else place
+            }
+
+            val original = if (t.pos != null) {
+                Place(t.name, "Shared from another app", t.pos)
+            } else if (!t.query.isNullOrBlank()) {
                 val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }
-                val best = matches.firstOrNull()
-                if (best == null) {
-                    toast(L.t("Couldn't find {0}", t.query), 4500)
-                } else if (t.addStop && driving()) {
-                    addStop(best, next = true)
-                } else {
-                    startRoute(best)
-                    try { RouteSync.offerToCar(this@NavEngine, best) } catch (e: Exception) { }
-                }
+                matches.firstOrNull()
+            } else null
+
+            if (original == null) {
+                if (!t.query.isNullOrBlank()) toast(L.t("Couldn't find {0}", t.query), 4500)
+                return@launch
+            }
+            val place = withDisplayName(original)
+            // "add a stop at …" while driving: the next stop, keeping where you're going.
+            if (t.addStop && driving()) {
+                addStop(place, next = true)
+            } else {
+                startRoute(place)
+                try { RouteSync.offerToCar(this@NavEngine, place) } catch (e: Exception) { }
             }
         }
     }
