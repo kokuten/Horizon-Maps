@@ -315,7 +315,7 @@ class MainActivity : ComponentActivity() {
         // the Close button on the notification (desko1973, #439): as Close Horizon Nav in the app's menu
         if (i?.action == NavService.ACTION_CLOSE) { closeApp(); return }
         val text = ExternalLinks.textOf(i) ?: return
-        SharedDestinationLog.note(applicationContext, "incoming action=${i?.action.orEmpty()} data=${i?.data?.scheme ?: ""}://${i?.data?.host ?: ""}${i?.data?.path.orEmpty().take(100)} textChars=${text.length}")
+        SharedDestinationLog.note(applicationContext, "incoming action=${i?.action.orEmpty()} data=${i?.data?.scheme ?: ""}://${i?.data?.host ?: ""}${i?.data?.path.orEmpty().take(100)} carriers=${ExternalLinks.sourceSummary(i)} textChars=${text.length}")
         // a destination from a voice assistant (Gemini, Google Assistant): its route choice waits for a tap
         val fromAssistant = i?.action == "android.intent.action.NAVIGATE" || i?.dataString?.startsWith("google.navigation:") == true
         lifecycleScope.launch {
