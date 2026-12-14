@@ -369,9 +369,9 @@ object ExternalLinks {
             if (!textFallback.isNullOrBlank()) {
                 if (sharedAddress != null) {
                     val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
-                    return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
+                    return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query, ftid = ftid)
                 }
-                return SharedTarget(null, name.ifBlank { textFallback }, textFallback)
+                return SharedTarget(null, name.ifBlank { textFallback }, textFallback, ftid = ftid)
             }
             // FTID-only Google Maps URLs identify the selected feature but do not expose its coordinates.
             // Inspect the page response for diagnostics only; do not mistake unrelated map coordinates for the POI.
@@ -395,9 +395,9 @@ object ExternalLinks {
             // Address lookup is only a fallback when the URL contains no usable coordinate.
             if (sharedAddress != null) {
                 val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
-                return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
+                return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query, ftid = ftid)
             }
-            if (name.isNotBlank()) return SharedTarget(null, name, name)
+            if (name.isNotBlank()) return SharedTarget(null, name, name, ftid = ftid)
             if (before.isNotBlank()) return SharedTarget(null, before, before)
             return null
         }
