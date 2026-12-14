@@ -910,6 +910,23 @@ object MapboxRest {
         return Place(name, sub, LL(lat, lon), web, routePos = routePos)
     }
 
+    /**
+     * The named point of interest at a shared coordinate. Search Box reverse lookup includes POIs;
+     * keep only a POI very close to the supplied point so a nearby unrelated shop cannot rename it.
+     */
+    fun reversePoi(token: String, p: LL, maxDistance: Double = 70.0): Place? = try {
+        val url = "$API/search/searchbox/v1/reverse?longitude=${p.lon}&latitude=${p.lat}&types=poi&limit=10&language=${L.mapboxLang}&country=JP&access_token=${enc(token)}"
+        val arr = JSONObject(get(url, 8000, 10000)).optJSONArray("features") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { i ->
+            val x = arr.optJSONObject(i) ?: return@mapNotNull null
+            val pr = x.optJSONObject("properties") ?: return@mapNotNull null
+            if (pr.optString("feature_type") != "poi") return@mapNotNull null
+            val place = feature(x, "") ?: return@mapNotNull null
+            val distance = Geo.dist(p, place.pos)
+            if (distance > maxDistance || place.name.isBlank()) null else place to distance
+        }.minByOrNull { it.second }?.first
+    } catch (_: Exception) { null }
+
     /** Branches of a shop or chain named [q] near [near] (Mapbox gives up to 10), for "See all locations". */
     fun chain(token: String, q: String, near: LL): List<Place> {
         val t = token.trim()
