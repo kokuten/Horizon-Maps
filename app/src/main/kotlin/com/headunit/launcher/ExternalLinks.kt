@@ -133,7 +133,7 @@ object ExternalLinks {
             if (param(expanded, "center") != null) add("viewportCenter")
         }
         val coordType = when {
-            placeRe.find(expanded)?.let { ll(it.value) } != null -> "place3d4d"
+            placeRe.find(expanded)?.let { m -> ll("${m.groupValues[1]},${m.groupValues[2]}") } != null -> "place3d4d"
             listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } } != null ->
                 listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } }!!
             else -> "none"
