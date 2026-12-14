@@ -121,24 +121,41 @@ object ExternalLinks {
     private fun urlDiagnostic(original: String, expanded: String): String {
         val rawHost = hostOf(original)
         val finalHost = hostOf(expanded)
+        val decoded = try { URLDecoder.decode(expanded, "UTF-8") } catch (_: Exception) { expanded }
+        val queryKeys = try {
+            URL(expanded).query.orEmpty().split('&').map { it.substringBefore('=').lowercase() }
+                .filter { it.matches(Regex("[a-z0-9_]{1,30}")) }.distinct().take(20)
+        } catch (_: Exception) { emptyList() }
+        val pathKind = try {
+            val path = URL(expanded).path.lowercase()
+            when {
+                path.startsWith("/maps/place/") -> "maps-place"
+                path.startsWith("/maps/search/") -> "maps-search"
+                path.startsWith("/maps/") -> "maps-other"
+                else -> "other"
+            }
+        } catch (_: Exception) { "invalid" }
         val carriers = buildList {
             if (placeRe.containsMatchIn(expanded)) add("place3d4d")
+            if (placeRe.containsMatchIn(decoded)) add("decodedPlace3d4d")
+            if (decoded.contains("!3d")) add("marker3d")
+            if (decoded.contains("!4d")) add("marker4d")
             if (param(expanded, "geocode") != null) add("geocode")
             if (param(expanded, "daddr") != null) add("daddr")
             if (param(expanded, "destination") != null) add("destination")
             if (param(expanded, "q") != null) add("q")
             if (param(expanded, "query") != null) add("query")
-            if (atRe.containsMatchIn(expanded)) add("viewportAt")
+            if (atRe.containsMatchIn(decoded)) add("viewportAt")
             if (param(expanded, "ll") != null) add("viewportLl")
             if (param(expanded, "center") != null) add("viewportCenter")
         }
         val coordType = when {
-            placeRe.find(expanded)?.let { m -> ll("${m.groupValues[1]},${m.groupValues[2]}") } != null -> "place3d4d"
+            placeRe.find(decoded)?.let { m -> ll("${m.groupValues[1]},${m.groupValues[2]}") } != null -> "place3d4d"
             listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } } != null ->
                 listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } }!!
             else -> "none"
         }
-        return "url rawHost=$rawHost finalHost=$finalHost expanded=${rawHost != finalHost} carriers=${carriers.joinToString(",").ifBlank { "none" }} coord=$coordType"
+        return "url rawHost=$rawHost finalHost=$finalHost expanded=${rawHost != finalHost} path=$pathKind queryKeys=${queryKeys.joinToString(",").ifBlank { "none" }} carriers=${carriers.joinToString(",").ifBlank { "none" }} coord=$coordType"
     }
 
     /** Works out where to go (blocking: may follow a short link over the network). */
