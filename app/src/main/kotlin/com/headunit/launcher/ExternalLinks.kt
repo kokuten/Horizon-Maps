@@ -117,6 +117,11 @@ object ExternalLinks {
 
     private fun hostOf(value: String): String = try { URL(value).host.lowercase().take(100) } catch (_: Exception) { "invalid" }
 
+    /** Keeps the expanded URL inspectable in diagnostics while redacting credential-like query parameters. */
+    private fun debugUrl(value: String): String = value
+        .replace(Regex("(?i)([?&](?:api[_-]?key|key|access[_-]?token|token|password|passwd|secret|authorization|auth)=)[^&#]*")) { "${it.groupValues[1]}[REDACTED]" }
+        .take(3000)
+
     /** Safe URL diagnostics: host and coordinate-carrier types only; never logs the URL or shared text. */
     private fun urlDiagnostic(original: String, expanded: String): String {
         val rawHost = hostOf(original)
@@ -187,6 +192,7 @@ object ExternalLinks {
         if (link != null) {
             val u = try { expand(link) } catch (e: Exception) { link }
             onDiagnostic?.invoke(urlDiagnostic(link, u))
+            onDiagnostic?.invoke("expandedUrl=${debugUrl(u)}")
             val name = Regex("/place/([^/@]+)").find(u)?.groupValues?.get(1)?.let { dec(it).replace('+', ' ') }.orEmpty().ifBlank { before }
             // Google Maps often shares the short URL first, then the postcode/address/name.
             // Read the text on BOTH sides of the URL; using substringBefore(link) loses this address.
