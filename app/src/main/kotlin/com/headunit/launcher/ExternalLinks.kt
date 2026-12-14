@@ -63,9 +63,21 @@ object ExternalLinks {
                 out.toByteArray()
             } ?: ByteArray(0)
             val body = String(bytes, Charsets.UTF_8)
-            val pairedCoordinates = placeRe.findAll(body).count()
-            val hasFtid = body.contains(ftid, ignoreCase = true)
-            "ftidHtml status=$status type=${connection.contentType.orEmpty().take(80)} bytes=${bytes.size} truncated=${bytes.size >= 1_048_576} ftidInHtml=$hasFtid placeCoordPairs=$pairedCoordinates marker3d=${Regex("!3d").findAll(body).count()} marker4d=${Regex("!4d").findAll(body).count()}"
+            val ftidIndex = body.indexOf(ftid, ignoreCase = true)
+            val nearbyStart = if (ftidIndex >= 0) (ftidIndex - 30_000).coerceAtLeast(0) else 0
+            val nearbyEnd = if (ftidIndex >= 0) (ftidIndex + ftid.length + 30_000).coerceAtMost(body.length) else 0
+            val nearby = if (ftidIndex >= 0) body.substring(nearbyStart, nearbyEnd) else ""
+            // Google Maps may serialize coordinates as ordinary numeric arrays rather than !3d/!4d.
+            // This is diagnostic only; proximity in HTML does not prove association with the FTID.
+            val numericPairRe = Regex("""(-?\\d{1,2}\\.\\d{5,})[,\\s]+(-?\\d{1,3}\\.\\d{5,})""")
+            val nearbyPairs = numericPairRe.findAll(nearby).mapNotNull { match ->
+                val lat = match.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+                val lng = match.groupValues[2].toDoubleOrNull() ?: return@mapNotNull null
+                if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return@mapNotNull null
+                "${"%.6f".format(java.util.Locale.US, lat)},${"%.6f".format(java.util.Locale.US, lng)}"
+            }.distinct().take(20).toList()
+            val hasFtid = ftidIndex >= 0
+            "ftidHtml status=$status type=${connection.contentType.orEmpty().take(80)} bytes=${bytes.size} truncated=${bytes.size >= 1_048_576} ftidInHtml=$hasFtid ftidIndex=$ftidIndex nearbyChars=${nearby.length} nearbyNumericPairs=${nearbyPairs.size} nearbyCoords=${nearbyPairs.joinToString(";")} placeCoordPairs=${placeRe.findAll(body).count()} marker3d=${Regex("!3d").findAll(body).count()} marker4d=${Regex("!4d").findAll(body).count()}"
         } catch (e: Exception) {
             "ftidHtml error=${e.javaClass.simpleName}"
         } finally {
