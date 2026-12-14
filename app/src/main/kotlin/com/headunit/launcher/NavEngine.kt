@@ -5248,9 +5248,17 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     Regex("(〒?\\s*\\d{3}-?\\d{4}|\\d+丁目|\\d+番地|\\d+[-ー－]\\d+)").containsMatchIn(v)
             }
             suspend fun withDisplayName(place: Place): Place {
-                // A coordinate supplied by the sharing app is authoritative. Do not let a nearby
-                // reverse-geocoded POI (which may be an adjacent shop) replace its label or route point.
-                if (t.pos != null) return place
+                // A coordinate supplied by the sharing app is authoritative for routing, but we can
+                // still look up the building label at that exact point. Never move its route endpoint.
+                if (t.pos != null) {
+                    if (!hasMapbox || !online()) return place
+                    val buildingName = try {
+                        withContext(Dispatchers.IO) { MapboxRest.reverseBuildingName(mbToken, place.pos) }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                      catch (e: Exception) { null }
+                    SharedDestinationLog.note(ctx, "coordinateBuildingName result=${buildingName.orEmpty().take(100)} at=${String.format(java.util.Locale.US, "%.6f,%.6f", place.pos.lat, place.pos.lon)}")
+                    return if (!buildingName.isNullOrBlank()) place.copy(name = buildingName, routePos = t.pos) else place
+                }
                 if (!hasMapbox || !online()) {
                     return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
                 }
