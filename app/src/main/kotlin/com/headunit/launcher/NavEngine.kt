@@ -5250,13 +5250,20 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (!hasMapbox || !online()) {
                     return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
                 }
-                // Resolve the nearby POI even when Google supplied a label: the shared label can be
-                // stale, while its mapped point is also the route endpoint used by Horizon search.
+                // First ask the building layer for a name at the pin itself. This avoids
+                // replacing a named building with a closer POI belonging to the next shop.
+                val buildingName = try {
+                    withContext(Dispatchers.IO) { MapboxRest.reverseBuildingName(mbToken, place.pos) }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                  catch (e: Exception) { null }
+                if (!buildingName.isNullOrBlank()) return place.copy(name = buildingName)
+
+                // The building layer may contain geometry without a name. Fall back to the
+                // nearest nearby POI, retaining its mapped point as the vehicle route endpoint.
                 val poi = try { withContext(Dispatchers.IO) { MapboxRest.reversePoi(mbToken, place.pos) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { null }
                 if (poi == null) return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
-                // Keep the exact shared/address coordinate for the pin; use the POI point for routing.
                 return place.copy(
                     name = poi.name,
                     sub = poi.sub.ifBlank { place.sub },
