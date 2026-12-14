@@ -388,7 +388,7 @@ object TomTomRest {
         }
         val brand = when {
             listOf("バーガーキング", "burger king", "burgerking").any { lower.contains(it) } ->
-                Triple("BURGER_KING", "Burger King", "hamburger_restaurant")
+                Triple("ハーカーキンク", "Burger King", "hamburger_restaurant")
             listOf("マクドナルド", "マック", "mcdonald").any { lower.contains(it) } ->
                 Triple("MCDONALDS", "McDonald's", "hamburger_restaurant")
             listOf("スターバックス", "スタバ", "starbucks").any { lower.contains(it) } ->
