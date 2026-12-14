@@ -115,8 +115,34 @@ object ExternalLinks {
         return u
     }
 
+    private fun hostOf(value: String): String = try { URL(value).host.lowercase().take(100) } catch (_: Exception) { "invalid" }
+
+    /** Safe URL diagnostics: host and coordinate-carrier types only; never logs the URL or shared text. */
+    private fun urlDiagnostic(original: String, expanded: String): String {
+        val rawHost = hostOf(original)
+        val finalHost = hostOf(expanded)
+        val carriers = buildList {
+            if (placeRe.containsMatchIn(expanded)) add("place3d4d")
+            if (param(expanded, "geocode") != null) add("geocode")
+            if (param(expanded, "daddr") != null) add("daddr")
+            if (param(expanded, "destination") != null) add("destination")
+            if (param(expanded, "q") != null) add("q")
+            if (param(expanded, "query") != null) add("query")
+            if (atRe.containsMatchIn(expanded)) add("viewportAt")
+            if (param(expanded, "ll") != null) add("viewportLl")
+            if (param(expanded, "center") != null) add("viewportCenter")
+        }
+        val coordType = when {
+            placeRe.find(expanded)?.let { ll(it.value) } != null -> "place3d4d"
+            listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } } != null ->
+                listOf("geocode", "daddr", "destination", "q", "query").firstNotNullOfOrNull { k -> param(expanded, k)?.let(::ll)?.let { k } }!!
+            else -> "none"
+        }
+        return "url rawHost=$rawHost finalHost=$finalHost expanded=${rawHost != finalHost} carriers=${carriers.joinToString(",").ifBlank { "none" }} coord=$coordType"
+    }
+
     /** Works out where to go (blocking: may follow a short link over the network). */
-    fun parse(raw: String): SharedTarget? {
+    fun parse(raw: String, onDiagnostic: ((String) -> Unit)? = null): SharedTarget? {
         val text = raw.trim()
         if (text.isEmpty()) return null
         val lower = text.lowercase()
@@ -139,9 +165,11 @@ object ExternalLinks {
         }
         // a link (on its own, or inside shared text such as "Place name\nAddress\nhttps://maps.app.goo.gl/…")
         val link = urlRe.find(text)?.value
+        if (link == null) onDiagnostic?.invoke("url=none")
         val before = if (link != null) text.substringBefore(link).trim().lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty() else ""
         if (link != null) {
             val u = try { expand(link) } catch (e: Exception) { link }
+            onDiagnostic?.invoke(urlDiagnostic(link, u))
             val name = Regex("/place/([^/@]+)").find(u)?.groupValues?.get(1)?.let { dec(it).replace('+', ' ') }.orEmpty().ifBlank { before }
             // Google Maps often shares the short URL first, then the postcode/address/name.
             // Read the text on BOTH sides of the URL; using substringBefore(link) loses this address.
