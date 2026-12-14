@@ -107,20 +107,23 @@ object ExternalLinks {
                 return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
             }
             // Some Google Maps URLs carry their destination coordinates in query parameters.
+            // Inspect every coordinate-capable parameter before accepting any text parameter.
+            var textFallback: String? = null
             for (k in listOf("daddr", "destination", "q", "query", "ll", "center")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
                 if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
-                if (k != "ll" && k != "center") {
-                    if (sharedAddress != null) {
-                        val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
-                        return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
-                    }
-                    return SharedTarget(null, name.ifBlank { v }, v)
-                }
+                if (textFallback == null && k != "ll" && k != "center") textFallback = v
             }
             atRe.find(u)?.let { m ->
                 return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
+            }
+            if (!textFallback.isNullOrBlank()) {
+                if (sharedAddress != null) {
+                    val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
+                    return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
+                }
+                return SharedTarget(null, name.ifBlank { textFallback }, textFallback)
             }
             // Address lookup is only a fallback when the URL contains no usable coordinate.
             if (sharedAddress != null) {
