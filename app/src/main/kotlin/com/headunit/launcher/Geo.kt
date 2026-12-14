@@ -489,9 +489,8 @@ object TomTomRest {
                     connectMs = 8000, readMs = 12000, what = "TomTom Places", tomtomPlus = true,
                     errors = { code, responseText -> httpError(code, responseText) })
                 val arr = JSONObject(response).optJSONArray("results") ?: JSONArray()
-                // Temporary diagnostic for the Japanese/English Burger King catalogue comparison.
-                // Record raw provider IDs and localized titles before any filtering or Place conversion.
-                if (intent.brandId == "BURGER_KING") {
+                // Record raw provider IDs and localized titles for every brand search, before filtering or Place conversion.
+                if (!intent.brandId.isNullOrBlank()) {
                     val rows = (0 until arr.length()).mapNotNull { index ->
                         val item = arr.optJSONObject(index) ?: return@mapNotNull null
                         val brands = item.optJSONArray("poiBrands")
@@ -512,7 +511,7 @@ object TomTomRest {
                     }
                     val ctx = BgLog.appCtx
                     if (ctx != null) PoiSearchLog.note(ctx,
-                        "raw query='${query}' appLang=${L.lang} radiusM=$radius center=${center?.let { "${it.lat},${it.lon}" } ?: "none"} count=${arr.length()}\n" +
+                        "brandId='${intent.brandId}' raw query='${query}' appLang=${L.lang} radiusM=$radius center=${center?.let { "${it.lat},${it.lon}" } ?: "none"} count=${arr.length()}\n" +
                             rows.take(20).joinToString("\n")
                     )
                 }
@@ -587,13 +586,11 @@ object TomTomRest {
                 "KFC" -> listOf("ケンタッキー", "KFC")
                 else -> listOf(intent.brandQuery)
             }
-            // Temporary trace: record the original user query and the exact language variants
-            // selected by this build, so a missing Japanese request can be distinguished from
-            // a Japanese request that TomTom returned empty.
-            if (intent.brandId == "BURGER_KING") {
+            // Record the original query and language variants for every brand search.
+            if (!intent.brandId.isNullOrBlank()) {
                 val ctx = BgLog.appCtx
                 if (ctx != null) PoiSearchLog.note(ctx,
-                    "intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")} target=${target?.let { "${it.lat},${it.lon}" } ?: "none"} near=${near?.let { "${it.lat},${it.lon}" } ?: "none"} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"}"
+                    "brandId='${intent.brandId}' intent input='${q}' location='${intent.locationQuery}' appLang=${L.lang} brandQueries=${brandNames.joinToString("|")} target=${target?.let { "${it.lat},${it.lon}" } ?: "none"} near=${near?.let { "${it.lat},${it.lon}" } ?: "none"} center=${center?.let { "${it.lat},${it.lon}" } ?: "none"}"
                 )
             }
             // Keep an explicitly requested city in every brand query. A brand-only query
