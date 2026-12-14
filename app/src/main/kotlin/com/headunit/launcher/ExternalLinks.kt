@@ -101,21 +101,17 @@ object ExternalLinks {
             val postcodeIndex = sharedLines.indexOfFirst { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
             val sharedAddress = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
             val sharedName = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null
-            // When Google Maps shares a full postal address alongside its URL, geocode that
-            // address instead of using !3d/!4d: those URL coordinates can be a road/access point,
-            // which loses the building's side-of-road information needed by curb-side routing.
-            if (sharedAddress != null) {
-                val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
-                return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
+            // Prefer the exact point Google Maps shared, even when it also supplies a postal
+            // address. Re-geocoding an abbreviated address can select a different parcel each time.
+            placeRe.find(u)?.let { m ->
+                return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
             }
-            // Without a shared postal address, retain the exact coordinates supplied by Maps.
-            placeRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
+            // Some Google Maps URLs carry their destination coordinates in query parameters.
             for (k in listOf("daddr", "destination", "q", "query", "ll", "center")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
                 if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
                 if (k != "ll" && k != "center") {
-                    // A shared address is a more reliable destination anchor than a localized POI title.
                     if (sharedAddress != null) {
                         val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
                         return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
@@ -123,7 +119,10 @@ object ExternalLinks {
                     return SharedTarget(null, name.ifBlank { v }, v)
                 }
             }
-            atRe.find(u)?.let { m -> return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null) }
+            atRe.find(u)?.let { m ->
+                return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
+            }
+            // Address lookup is only a fallback when the URL contains no usable coordinate.
             if (sharedAddress != null) {
                 val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
                 return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query)
