@@ -306,12 +306,8 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
     val destPart: @Composable (Modifier) -> Unit = { m ->
         Column(m) {
             Text(L.t("Destination"), color = c.sub, fontSize = 13.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(engine.dest?.name ?: "", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                RoundBtn(if (destinationZoom) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
-                    zoomDestination, size = 38.dp, active = destinationZoom)
-            }
+            Text(engine.dest?.name ?: "", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
     // the ⋯ button's choices, each with its name (they were five pictures with no words, and Fly over route and Demo had a row of
@@ -489,9 +485,11 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
             if (driving) routeCards() else modeCard()
             // (a little shorter with Walk and Cycle beside it, to leave the route cards their room)
             modeItems(Modifier.width(if (rounds) 180.dp else 210.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundBtn(Icons.Rounded.Close, { engine.endRoute() }, size = 46.dp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoundBtn(if (destinationZoom) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                    zoomDestination, size = 46.dp, active = destinationZoom)
                 moreBtn()
+                RoundBtn(Icons.Rounded.Close, { engine.endRoute() }, size = 46.dp)
             }
         }
         if (openPart == "more") morePart()
@@ -499,6 +497,8 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
     } else Column(solid, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             destPart(Modifier.weight(1f))
+            RoundBtn(if (destinationZoom) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                zoomDestination, size = 46.dp, active = destinationZoom)
             moreBtn()
             RoundBtn(Icons.Rounded.Close, { engine.endRoute() }, size = 46.dp)
         }
