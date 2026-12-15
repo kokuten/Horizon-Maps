@@ -3739,6 +3739,16 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val t1 = android.os.SystemClock.elapsedRealtime()
                 var rs = withContext(Dispatchers.IO) {
                     val haveOffline = OfflineRouter.installed(ctx)
+                    // The nearest road class tells us whether reaching the kerb side is worth prioritising.
+                    // This is only a routing hint: the shared/search destination coordinate itself is never moved.
+                    val useNetwork = hasOnline && online() && !(haveOffline && !online())
+                    val roadClass = if (useNetwork && prefs.b(PreferenceKeys.ARRIVE_SIDE, true)) {
+                        try { MapboxRest.whatsHere(mbToken, target)?.roadClass.orEmpty() } catch (e: Exception) { "" }
+                    } else ""
+                    MapboxRest.arrivalRoadClass = roadClass
+                    MapboxRest.curbSide = prefs.b(PreferenceKeys.ARRIVE_SIDE, true) &&
+                        !(plainEndFor?.let { p -> Geo.dist(p, target) < 60.0 } ?: false) &&
+                        MapboxRest.curbSideForRoad(roadClass)
                     // the free version on Play plans routes from the downloaded country pack (no route service): say what's needed
                     if (Plus.free && !haveOffline) throw IllegalStateException(L.t("download your country in Settings › Offline maps first (the free version plans routes from it), or get Horizon Maps Plus"))
                     if (haveOffline && (!hasOnline || !online())) { usedOffline = true; offlineRoutes(from, target, routeVia()) }
