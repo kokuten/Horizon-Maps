@@ -157,7 +157,8 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
     // which of the panel's choices is open under its button ("leave", "stops" or "more" for ⋯), or none; the countdown waits
     // while one is open, so the drive doesn't start while you're choosing
     var openPart by remember { mutableStateOf("") }
-    LaunchedEffect(engine.dest) { openPart = "" }
+    var destinationZoom by remember(engine.dest?.pos) { mutableStateOf(false) }
+    LaunchedEffect(engine.dest) { openPart = ""; destinationZoom = false }
     val browsing = openPart.isNotEmpty()
     // (also while a walking route is looked for after Walk was tapped, so the drive doesn't start meanwhile)
     // (and with Walk or Cycle chosen: those start only when Start is tapped)
@@ -292,6 +293,19 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
         Column(m) {
             Text(L.t("Destination"), color = c.sub, fontSize = 13.sp)
             Text(engine.dest?.name ?: "", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                L.t(if (destinationZoom) "Back to route overview" else "Zoom in on destination"),
+                color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable {
+                    val p = engine.dest?.pos ?: return@clickable
+                    destinationZoom = !destinationZoom
+                    if (destinationZoom) {
+                        val dLat = 0.0015
+                        val dLon = dLat / kotlin.math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2)
+                        engine.map.fit(listOf(LL(p.lat - dLat, p.lon - dLon), LL(p.lat + dLat, p.lon + dLon)))
+                    } else engine.refitPreview()
+                }.padding(top = 3.dp)
+            )
         }
     }
     // the ⋯ button's choices, each with its name (they were five pictures with no words, and Fly over route and Demo had a row of
