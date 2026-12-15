@@ -85,6 +85,8 @@ import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -290,23 +292,26 @@ internal fun BoxScope.RoutePreview(engine: NavEngine) {
     if (driving) FuelSuggestionRow(engine)
     // landscape: everything in one row. Portrait (narrow): destination on top, the route choices across, Start underneath.
     val narrowP = conf.screenWidthDp < 720 || sideways
+    val zoomDestination: () -> Unit = {
+        val p = engine.dest?.pos
+        if (p != null) {
+            destinationZoom = !destinationZoom
+            if (destinationZoom) {
+                val dLat = 0.0015
+                val dLon = dLat / kotlin.math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2)
+                engine.map.fit(listOf(LL(p.lat - dLat, p.lon - dLon), LL(p.lat + dLat, p.lon + dLon)))
+            } else engine.refitPreview()
+        }
+    }
     val destPart: @Composable (Modifier) -> Unit = { m ->
         Column(m) {
             Text(L.t("Destination"), color = c.sub, fontSize = 13.sp)
-            Text(engine.dest?.name ?: "", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                L.t(if (destinationZoom) "Back to route overview" else "Zoom in on destination"),
-                color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable {
-                    val p = engine.dest?.pos ?: return@clickable
-                    destinationZoom = !destinationZoom
-                    if (destinationZoom) {
-                        val dLat = 0.0015
-                        val dLon = dLat / kotlin.math.cos(Math.toRadians(p.lat)).coerceAtLeast(0.2)
-                        engine.map.fit(listOf(LL(p.lat - dLat, p.lon - dLon), LL(p.lat + dLat, p.lon + dLon)))
-                    } else engine.refitPreview()
-                }.padding(top = 3.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(engine.dest?.name ?: "", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                RoundBtn(if (destinationZoom) Icons.Rounded.ZoomOut else Icons.Rounded.ZoomIn,
+                    zoomDestination, size = 38.dp, active = destinationZoom)
+            }
         }
     }
     // the ⋯ button's choices, each with its name (they were five pictures with no words, and Fly over route and Demo had a row of
