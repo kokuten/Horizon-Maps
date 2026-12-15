@@ -338,15 +338,30 @@ object ExternalLinks {
             val u = try { expand(link) } catch (e: Exception) { link }
             onDiagnostic?.invoke(urlDiagnostic(link, u))
             onDiagnostic?.invoke("expandedUrl=${debugUrl(u)}")
-            val name = Regex("/place/([^/@]+)").find(u)?.groupValues?.get(1)?.let { dec(it).replace('+', ' ') }.orEmpty().ifBlank { before }
+            val urlPlaceText = Regex("/place/([^/@]+)").find(u)?.groupValues?.get(1)?.let { dec(it).replace('+', ' ') }.orEmpty()
+            // Google Maps may embed postcode, full address and POI name together in the /place/ path.
+            // Split that path before using it as the displayed place name.
+            val urlPostcodeMatch = Regex("〒?\\s*\\d{3}-?\\d{4}").find(urlPlaceText)
+            val urlPostal = urlPostcodeMatch?.value?.replace(Regex("\\s+"), "")
+            val urlAfterPostcode = urlPostcodeMatch?.let { urlPlaceText.substring(it.range.last + 1).trim() }.orEmpty()
+            val addressSeparators = "[-‐‑‒–—−ー－]"
+            val japaneseDigits = "[0-9０-９]"
+            val urlChomePattern = Regex("^(.*?" + japaneseDigits + "+丁目\\s*" + japaneseDigits + "+(?:" + addressSeparators + "\\s*" + japaneseDigits + "+)?)")
+            val urlGeneralAddressPattern = Regex("^(.*?" + japaneseDigits + "+(?:番地?の?" + japaneseDigits + "+)?(?:" + addressSeparators + "\\s*" + japaneseDigits + "+)?)")
+            val urlAddressTail = (urlChomePattern.find(urlAfterPostcode) ?: urlGeneralAddressPattern.find(urlAfterPostcode))
+                ?.groupValues?.get(1)?.trim().orEmpty()
+            val urlAddress = if (!urlPostal.isNullOrBlank() && urlAddressTail.length >= 4) "$urlPostal $urlAddressTail" else null
+            val urlPlaceName = urlAfterPostcode.removePrefix(urlAddressTail).trim().trim(',', '、')
+            val name = (urlPlaceName.takeIf { urlAddress != null && it.isNotBlank() } ?: urlPlaceText).ifBlank { before }
             // Google Maps often shares the short URL first, then the postcode/address/name.
             // Read the text on BOTH sides of the URL; using substringBefore(link) loses this address.
             val sharedLines = text.replace(link, "").lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
             val postcodeIndex = sharedLines.indexOfFirst { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
             val sharedPostcode = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex)?.takeIf { it.isNotBlank() } else null
             val sharedAddressLine = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
-            val sharedAddress = listOfNotNull(sharedPostcode, sharedAddressLine).joinToString(" ").ifBlank { null }
-            val sharedName = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null
+            val sharedAddress = urlAddress ?: listOfNotNull(sharedPostcode, sharedAddressLine).joinToString(" ").ifBlank { null }
+            val sharedName = (if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null)
+                ?: urlPlaceName.takeIf { urlAddress != null && it.isNotBlank() }
             // Prefer the exact point Google Maps shared, even when it also supplies a postal
             // address. Re-geocoding an abbreviated address can select a different parcel each time.
             placeRe.find(u)?.let { m ->
