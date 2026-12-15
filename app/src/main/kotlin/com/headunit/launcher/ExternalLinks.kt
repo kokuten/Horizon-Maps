@@ -7,7 +7,7 @@ import java.net.URLDecoder
 
 /** A destination handed over by another app: exact coordinates, or text to search for. */
 /** [addStop]: asked for as a stop on the way ("add a stop at …"), rather than as where to go instead. */
-class SharedTarget(val pos: LL?, val name: String, val query: String?, val addStop: Boolean = false, val ftid: String? = null)
+class SharedTarget(val pos: LL?, val name: String, val query: String?, val addStop: Boolean = false, val ftid: String? = null, val address: String? = null)
 
 /**
  * Reads destinations shared from other apps: geo: links, google.navigation: links, Google Maps web links
@@ -343,12 +343,14 @@ object ExternalLinks {
             // Read the text on BOTH sides of the URL; using substringBefore(link) loses this address.
             val sharedLines = text.replace(link, "").lines().map { it.trim().trim(' ', ',', '、') }.filter { it.isNotEmpty() }
             val postcodeIndex = sharedLines.indexOfFirst { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
-            val sharedAddress = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
+            val sharedPostcode = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex)?.takeIf { it.isNotBlank() } else null
+            val sharedAddressLine = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 1)?.takeIf { it.length >= 4 } else null
+            val sharedAddress = listOfNotNull(sharedPostcode, sharedAddressLine).joinToString(" ").ifBlank { null }
             val sharedName = if (postcodeIndex >= 0) sharedLines.getOrNull(postcodeIndex + 2)?.takeIf { it.length >= 2 } else null
             // Prefer the exact point Google Maps shared, even when it also supplies a postal
             // address. Re-geocoding an abbreviated address can select a different parcel each time.
             placeRe.find(u)?.let { m ->
-                return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null)
+                return SharedTarget(LL(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()), sharedName ?: name.ifBlank { "Shared location" }, null, address = sharedAddress)
             }
             // Some Google Maps URLs carry their destination coordinates in query parameters.
             // Inspect every coordinate-capable parameter before accepting any text parameter.
@@ -358,7 +360,7 @@ object ExternalLinks {
             for (k in listOf("geocode", "daddr", "destination", "q", "query")) {
                 val v = param(u, k) ?: continue
                 val p = ll(v)
-                if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null)
+                if (p != null) return SharedTarget(p, sharedName ?: name.ifBlank { "Shared location" }, null, address = sharedAddress)
                 if (textFallback == null) textFallback = v
             }
             // @lat,lng, ll= and center= commonly describe the map viewport, not the selected POI.
@@ -370,7 +372,7 @@ object ExternalLinks {
             if (!textFallback.isNullOrBlank()) {
                 if (sharedAddress != null) {
                     val query = listOf(sharedLines.getOrNull(postcodeIndex), sharedAddress).filterNotNull().joinToString(" ")
-                    return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query, ftid = ftid)
+                    return SharedTarget(null, sharedName ?: name.ifBlank { sharedAddress }, query, ftid = ftid, address = sharedAddress)
                 }
                 return SharedTarget(null, name.ifBlank { textFallback }, textFallback, ftid = ftid)
             }
@@ -382,12 +384,12 @@ object ExternalLinks {
                     val (redirectPoint, redirectDiagnostic) = resolveFtidRedirect(ftid)
                     onDiagnostic?.invoke(redirectDiagnostic)
                     if (redirectPoint != null) {
-                        return SharedTarget(redirectPoint, sharedName ?: name.ifBlank { "Shared location" }, null)
+                        return SharedTarget(redirectPoint, sharedName ?: name.ifBlank { "Shared location" }, null, address = sharedAddress)
                     }
                     val (cidPoint, cidDiagnostic) = resolveCidRedirect(ftid)
                     onDiagnostic?.invoke(cidDiagnostic)
                     if (cidPoint != null) {
-                        return SharedTarget(cidPoint, sharedName ?: name.ifBlank { "Shared location" }, null)
+                        return SharedTarget(cidPoint, sharedName ?: name.ifBlank { "Shared location" }, null, address = sharedAddress)
                     }
                     onDiagnostic?.invoke(inspectGoogleMapsHtml(u, ftid))
                 }
@@ -422,7 +424,7 @@ object ExternalLinks {
             if (address.length >= 4) {
                 val sharedName = afterPostcode.removePrefix(address).trim().ifBlank { lines.getOrNull(1).orEmpty() }
                 val query = "$postal $address"
-                return SharedTarget(null, sharedName.ifBlank { address }, query.take(160))
+                return SharedTarget(null, sharedName.ifBlank { address }, query.take(160), address = query)
             }
         }
         val postcodeFirst = firstLine.let { Regex("^(〒?\\s*\\d{3}-?\\d{4}|\\d{3}-?\\d{4})$").matches(it) }
@@ -430,7 +432,7 @@ object ExternalLinks {
             val address = lines[1]
             val name = lines.getOrNull(2)?.takeIf { it.length >= 2 } ?: address
             val query = listOf(lines[0], address).joinToString(" ")
-            return if (address.length >= 2) SharedTarget(null, name, query.take(160)) else null
+            return if (address.length >= 2) SharedTarget(null, name, query.take(160), address = query) else null
         }
         val q = if (lines.size >= 2) lines.first() else lines.firstOrNull().orEmpty()
         return if (q.length >= 2) SharedTarget(null, q, q.take(120)) else null
