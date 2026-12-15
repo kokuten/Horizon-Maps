@@ -361,6 +361,15 @@ object MapboxRest {
     @Volatile var avoidPoints: List<LL> = emptyList()
     /** Arrive on your side of the road (the kerb side of where you're going). */
     @Volatile var curbSide = true
+    /** Road class nearest the destination, used to balance kerb-side arrival against detours. */
+    @Volatile var arrivalRoadClass = ""
+    /** Ask for kerb-side arrival only where the destination road makes crossing traffic undesirable. */
+    fun curbSideForRoad(roadClass: String): Boolean = when (roadClass.lowercase()) {
+        "motorway", "trunk", "primary", "secondary", "tertiary" -> true
+        "motorway_link", "trunk_link", "primary_link", "secondary_link",
+        "street", "street_limited", "service", "track", "path", "pedestrian", "footway", "cycleway", "steps" -> false
+        else -> true // unknown map data: retain the existing preference rather than guessing
+    }
     /** Ask for Mapbox's junction pictures (banner instructions). */
     @Volatile var junctionPics = false
 
@@ -480,9 +489,13 @@ object MapboxRest {
         // kerb side is never worth it, so there the shorter turn-rounds are caught too and the plain route is wanted
         val quiet = r0 != null && quietEnd(r0)
         val pastIt = r0 != null && drivesPastEnd(r0, if (quiet) minOf(100.0, maxOf(50.0, r0.len * 0.4)) else 250.0)
+        // On major roads, compare the kerb-side route with the ordinary route even when it is not an obvious loop:
+        // a large detour is still not justified merely to arrive on the preferred side. Local/service roads are handled
+        // earlier by curbSideForRoad() and do not request approaches=curb at all.
+        val compareByRoad = arrivalRoadClass.lowercase() in setOf("motorway", "trunk", "primary", "secondary", "tertiary")
         // (re-planned routes too, with a shorter wait: a re-plan near the end took a driver right past the door and 800 m round
-        // the block to come back to it, Srikanth1022v #474. The extra request is only made when the end looks like such a loop.)
-        if (curbSide && r0 != null && usedUrl.contains("&approaches=") && (pastIt || looksLikeLoop(r0, quiet))) {
+        // the block to come back to it, Srikanth1022v #474.)
+        if (curbSide && r0 != null && usedUrl.contains("&approaches=") && (pastIt || looksLikeLoop(r0, quiet) || compareByRoad)) {
             try {
                 val plain = usedUrl.replace(Regex("&approaches=[^&]*"), "")
                 val o3 = JSONObject(if (quick) get(plain, 4000, 6000) else get(plain, 8000, 15000))
@@ -490,8 +503,11 @@ object MapboxRest {
                     val a3 = o3.optJSONArray("routes") ?: JSONArray()
                     val alt = (0 until a3.length()).mapNotNull { try { parseT(a3.getJSONObject(it), leftHand) } catch (e: Exception) { null } }
                     val p0 = alt.firstOrNull()
-                    // (going right past the door and round to come back: the plain way is used unless it's actually slower)
-                    if (p0 != null && (p0.time <= r0.time - 40.0 || p0.len <= r0.len - 300.0 || ((pastIt || quiet) && p0.time <= r0.time + 15.0))) return alt
+                    // Keep kerb-side arrival when the extra cost is modest. Major roads tolerate a little more
+                    // than local minor roads; an obvious loop/passing-the-door case keeps the existing stricter rule.
+                    val timeSaving = if (arrivalRoadClass.lowercase() in setOf("motorway", "trunk", "primary", "secondary")) 90.0 else if (compareByRoad) 35.0 else 40.0
+                    val distanceSaving = if (arrivalRoadClass.lowercase() in setOf("motorway", "trunk", "primary", "secondary")) 600.0 else if (compareByRoad) 250.0 else 300.0
+                    if (p0 != null && (p0.time <= r0.time - timeSaving || p0.len <= r0.len - distanceSaving || ((pastIt || quiet) && p0.time <= r0.time + 15.0))) return alt
                 }
             } catch (e: Exception) { /* keep the kerb-side route */ }
         }
