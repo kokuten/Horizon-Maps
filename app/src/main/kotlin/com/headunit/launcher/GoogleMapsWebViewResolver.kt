@@ -25,7 +25,7 @@ import kotlin.coroutines.resume
  * map-centre values and arbitrary coordinates in page HTML are deliberately ignored.
  */
 object GoogleMapsWebViewResolver {
-    private val pinRegex = Regex("""!3d(-?\\d+\\.\\d+)!4d(-?\\d+\\.\\d+)""")
+    private val pinRegex = Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""")
 
     suspend fun resolve(activity: Activity, ftid: String, onDiagnostic: (String) -> Unit): LL? =
         suspendCancellableCoroutine { continuation ->
@@ -99,7 +99,13 @@ object GoogleMapsWebViewResolver {
                     view.webChromeClient = WebChromeClient()
                     view.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                            lastUrl = request.url.toString()
+                            val target = request.url
+                            val scheme = target.scheme.orEmpty().lowercase()
+                            if (scheme != "http" && scheme != "https") {
+                                onDiagnostic("ftidWebView blockedExternalScheme scheme=${scheme} host=${target.host.orEmpty()} path=${target.path.orEmpty().take(120)}")
+                                return true
+                            }
+                            lastUrl = target.toString()
                             return false
                         }
                         override fun onPageFinished(v: WebView, url: String) {
@@ -109,7 +115,13 @@ object GoogleMapsWebViewResolver {
                             if (point != null) finish(point, "pageFinishedUrl")
                         }
                         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-                            if (request.isForMainFrame) finish(null, "webError${error.errorCode}")
+                            if (request.isForMainFrame) {
+                                onDiagnostic("ftidWebView loadError code=${error.errorCode} description=${error.description} url=${request.url}")
+                                // Unsupported external schemes are blocked above; keep watching the Maps page.
+                                if (error.errorCode != WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                                    finish(null, "webError${error.errorCode}")
+                                }
+                            }
                         }
                     }
                     decor.addView(view)
