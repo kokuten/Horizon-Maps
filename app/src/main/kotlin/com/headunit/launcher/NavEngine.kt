@@ -5251,13 +5251,28 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 // A coordinate supplied by the sharing app is authoritative for routing, but we can
                 // still look up the building label at that exact point. Never move its route endpoint.
                 if (t.pos != null) {
-                    if (!hasMapbox || !online()) return place
-                    val buildingName = try {
-                        withContext(Dispatchers.IO) { MapboxRest.reverseBuildingName(mbToken, place.pos) }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                      catch (e: Exception) { null }
-                    SharedDestinationLog.note(ctx, "coordinateBuildingName result=${buildingName.orEmpty().take(100)} at=${String.format(java.util.Locale.US, "%.6f,%.6f", place.pos.lat, place.pos.lon)}")
-                    return if (!buildingName.isNullOrBlank()) place.copy(name = buildingName, routePos = t.pos) else place
+                    var resolved = place
+                    if (resolved.sub.isBlank() && hasMapbox && online()) {
+                        val address = try {
+                            withContext(Dispatchers.IO) {
+                                MapboxRest.whatsHere(mbToken, place.pos)?.let { info ->
+                                    listOf(info.road, info.place).filter { it.isNotBlank() }.distinct().joinToString(", ")
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                          catch (e: Exception) { null }
+                        if (!address.isNullOrBlank()) resolved = resolved.copy(sub = address)
+                        SharedDestinationLog.note(ctx, "coordinateAddress result=${address.orEmpty().take(120)}")
+                    }
+                    if (hasMapbox && online()) {
+                        val buildingName = try {
+                            withContext(Dispatchers.IO) { MapboxRest.reverseBuildingName(mbToken, place.pos) }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                          catch (e: Exception) { null }
+                        SharedDestinationLog.note(ctx, "coordinateBuildingName result=${buildingName.orEmpty().take(100)} at=${String.format(java.util.Locale.US, "%.6f,%.6f", place.pos.lat, place.pos.lon)}")
+                        if (!buildingName.isNullOrBlank()) resolved = resolved.copy(name = buildingName)
+                    }
+                    return resolved.copy(routePos = t.pos)
                 }
                 if (!hasMapbox || !online()) {
                     return if (!looksLikeAddress(t.name)) place.copy(name = t.name) else place
@@ -5280,7 +5295,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 // A coordinate explicitly supplied by the sharing app is already the destination.
                 // Store it as the route point too, so startRoute() cannot move it through
                 // the generic address-to-street snap (which may select a different road).
-                Place(t.name, "Shared from another app", t.pos).copy(routePos = t.pos)
+                Place(t.name, t.address.orEmpty(), t.pos).copy(routePos = t.pos)
             } else if (!t.query.isNullOrBlank()) {
                 val matches = try { findPlaces(t.query) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }
