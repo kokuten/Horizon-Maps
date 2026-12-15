@@ -3741,7 +3741,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                     val haveOffline = OfflineRouter.installed(ctx)
                     // The nearest road class tells us whether reaching the kerb side is worth prioritising.
                     // This is only a routing hint: the shared/search destination coordinate itself is never moved.
-                    val useNetwork = hasOnline && online() && !(haveOffline && !online())
+                    val useNetwork = hasMapbox && online()
                     val roadClass = if (useNetwork && prefs.b(PreferenceKeys.ARRIVE_SIDE, true)) {
                         try { MapboxRest.whatsHere(mbToken, target)?.roadClass.orEmpty() } catch (e: Exception) { "" }
                     } else ""
