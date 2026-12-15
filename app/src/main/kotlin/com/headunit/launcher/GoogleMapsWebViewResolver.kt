@@ -1,6 +1,7 @@
 package com.headunit.launcher
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +30,21 @@ object GoogleMapsWebViewResolver {
 
     suspend fun resolve(activity: Activity, ftid: String, onDiagnostic: (String) -> Unit): LL? =
         suspendCancellableCoroutine { continuation ->
+            val cachePrefs = activity.getSharedPreferences("ftid_coordinate_cache", Context.MODE_PRIVATE)
+            val cachePrefix = "ftid_cache_"
+            val cacheKey = cachePrefix + ftid
+            val cached = cachePrefs.getString(cacheKey, null)?.let { raw ->
+                val parts = raw.substringBefore('|').split(',')
+                val lat = parts.getOrNull(0)?.toDoubleOrNull()
+                val lon = parts.getOrNull(1)?.toDoubleOrNull()
+                if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) LL(lat, lon) else null
+            }
+            if (cached != null) {
+                onDiagnostic("ftidCache hit ftid=$ftid")
+                continuation.resume(cached)
+                return@suspendCancellableCoroutine
+            }
+            onDiagnostic("ftidCache miss ftid=$ftid")
             val main = Handler(Looper.getMainLooper())
             var webView: WebView? = null
             val finished = AtomicBoolean(false)
@@ -55,6 +71,19 @@ object GoogleMapsWebViewResolver {
                 timeoutTask?.let(main::removeCallbacks)
                 val host = try { android.net.Uri.parse(lastUrl).host.orEmpty() } catch (_: Exception) { "" }
                 onDiagnostic("ftidWebView result=${if (point != null) "pin" else "none"} reason=$reason host=$host elapsedMs=${System.currentTimeMillis() - startedAt} polls=$pollCount marker3d=${lastUrl.contains("!3d")} marker4d=${lastUrl.contains("!4d")}")
+                if (point != null) {
+                    val stamp = System.currentTimeMillis()
+                    cachePrefs.edit().putString(cacheKey, "${point.lat},${point.lon}|$stamp").apply()
+                    // Keep the most recent 500 FTID coordinates; evict older entries first.
+                    val entries = cachePrefs.all.keys.filter { it.startsWith(cachePrefix) }
+                    if (entries.size > 500) {
+                        val oldest = entries.sortedBy { key ->
+                            cachePrefs.getString(key, null)?.substringAfter('|')?.toLongOrNull() ?: 0L
+                        }.take(entries.size - 500)
+                        cachePrefs.edit().also { edit -> oldest.forEach(edit::remove) }.apply()
+                    }
+                    onDiagnostic("ftidCache saved ftid=$ftid")
+                }
                 try { webView?.stopLoading() } catch (_: Exception) { }
                 try { (webView?.parent as? ViewGroup)?.removeView(webView) } catch (_: Exception) { }
                 try { webView?.destroy() } catch (_: Exception) { }
