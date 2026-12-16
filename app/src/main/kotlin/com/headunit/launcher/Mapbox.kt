@@ -1095,7 +1095,7 @@ object MapboxRest {
             val out = ArrayList<Place>()
             val fs = arr ?: return out
             fun normalizedAddress(p: Place): String = p.sub.lowercase()
-                .replace(Regex("[\\\\s、,，・.-]+"), "")
+                .replace(Regex("[\\s、,，・.-]+"), "")
                 .filter { it.isLetterOrDigit() }
             fun detailScore(p: Place): Int {
                 val n = p.name.trim()
@@ -1109,7 +1109,7 @@ object MapboxRest {
                 val address = normalizedAddress(place)
                 val duplicate = out.indexOfFirst { old ->
                     val oldAddress = normalizedAddress(old)
-                    (it@old.name.equals(place.name, true) && Geo.dist(old.pos, place.pos) < 100.0) ||
+                    (old.name.equals(place.name, true) && Geo.dist(old.pos, place.pos) < 100.0) ||
                         Geo.dist(old.pos, place.pos) < 15.0 ||
                         (address.length >= 8 && address == oldAddress && Geo.dist(old.pos, place.pos) < 250.0)
                 }
