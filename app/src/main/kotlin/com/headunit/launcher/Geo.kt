@@ -1441,8 +1441,8 @@ object PlaceSearchIntent {
     fun subjectQuery(q: String): String {
         val tokens = matchedTokens(q)
         if (tokens.isEmpty()) return ""
-        return brands.firstOrNull { it == tokens }?.first
-            ?: categories.firstOrNull { it == tokens }?.first.orEmpty()
+        return brands.firstOrNull { it == tokens }?.first()
+            ?: categories.firstOrNull { it == tokens }?.first().orEmpty()
     }
 
     fun locationQuery(q: String): String {
