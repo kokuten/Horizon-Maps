@@ -609,6 +609,17 @@ object TomTomRest {
             }
             if (firstExact.isNotEmpty()) return mergeNearby(listOf(firstExact))
 
+            // The locality-qualified text can return nothing when the brand has no branch inside
+            // that municipality. Retry the exact brand without the locality phrase, but keep the
+            // resolved town/map centre and its 20/50/100 km circle filter. This finds the nearest
+            // branch in a neighbouring town without turning the query into a worldwide search.
+            if (intent.locationQuery.isNotBlank() && center != null) {
+                for (name in brandNames) {
+                    val nearbyBranches = request(null, intent.brandId, name)
+                    if (nearbyBranches.isNotEmpty()) return mergeNearby(listOf(nearbyBranches))
+                }
+            }
+
             // If brand metadata is incomplete, try literal names in the same locality-aware order,
             // still strictly checking returned title/brand metadata to avoid unrelated restaurants.
             val labels = brandNames.joinToString("|")
