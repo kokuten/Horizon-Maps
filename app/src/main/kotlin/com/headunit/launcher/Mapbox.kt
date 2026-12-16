@@ -1093,7 +1093,7 @@ object MapboxRest {
             if (stale()) return emptyList()
             lastError = poi.error?.message?.takeIf { arr == null }
             val out = ArrayList<Place>()
-            val fs = arr ?: return out
+            val fs = arr ?: JSONArray()
             fun normalizedAddress(p: Place): String = p.sub.lowercase()
                 .replace(Regex("[\\s、,，・.-]+"), "")
                 .filter { it.isLetterOrDigit() }
@@ -1104,8 +1104,13 @@ object MapboxRest {
             }
             for (i in 0 until fs.length()) {
                 val item = fs.optJSONObject(i) ?: continue
-                if (item.optJSONObject("properties")?.optString("feature_type") != "poi") continue
+                val properties = item.optJSONObject("properties") ?: JSONObject()
+                if (properties.optString("feature_type") != "poi") continue
                 val place = feature(item, q) ?: continue
+                // Brand searches must not accept unrelated POIs that Mapbox occasionally returns
+                // under a broad locality-qualified query (e.g. town names or generic place labels).
+                if (PlaceSearchIntent.isBrandQuery(q) &&
+                    !PlaceSearchIntent.matchesBrand(q, place.name + " " + properties.toString())) continue
                 val address = normalizedAddress(place)
                 val duplicate = out.indexOfFirst { old ->
                     val oldAddress = normalizedAddress(old)
@@ -1116,7 +1121,37 @@ object MapboxRest {
                 if (duplicate < 0) out += place
                 else if (detailScore(place) > detailScore(out[duplicate])) out[duplicate] = place
             }
-            return out
+            if (out.isNotEmpty() || stale()) return out
+
+            // If Mapbox cannot resolve "brand + locality" as one phrase, resolve the locality
+            // first and retry the brand-only POI query around that point. Never widen it worldwide.
+            val locality = PlaceSearchIntent.locationQuery(q)
+            val subject = PlaceSearchIntent.subjectQuery(q)
+            if (locality.isBlank() || subject.isBlank()) return out
+            val localityPlaces = try {
+                geocode(token, country, locality, near, stale, poiOnly = false)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList()
+            }
+            if (stale()) return emptyList()
+            val localityKey = locality.lowercase().replace(Regex("[市区町村、,\\s]+"), "")
+            val center = localityPlaces
+                .filter { (it.name + it.sub).lowercase().replace(Regex("[市区町村、,\\s]+"), "").contains(localityKey) }
+                .minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
+                ?: return out
+            val nearby = try { chain(token, subject, center) } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList()
+            }
+            if (stale()) return emptyList()
+            return nearby.asSequence()
+                .filter { Geo.dist(center, it.pos) <= 100_000.0 }
+                .filter { PlaceSearchIntent.matchesBrand(q, it.name) }
+                .distinctBy { it.name.lowercase() + ":" + (it.pos.lat * 10000).toInt() + ":" + (it.pos.lon * 10000).toInt() }
+                .sortedBy { Geo.dist(center, it.pos) }
+                .take(15)
+                .toList()
         }
         val box = SearchJob(9000L) {
             JSONObject(get("$API/search/searchbox/v1/forward?q=$qq&limit=10&auto_complete=true&language=$lang$prox$ctry&access_token=$t", 8000, 9000)).optJSONArray("features")
