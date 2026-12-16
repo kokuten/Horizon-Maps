@@ -1129,7 +1129,14 @@ object MapboxRest {
             val subject = PlaceSearchIntent.subjectQuery(q)
             if (locality.isBlank() || subject.isBlank()) return out
             val localityPlaces = try {
-                geocode(token, country, locality, near, stale, poiOnly = false)
+                val locationQuery = enc(locality)
+                val locationFeatures = JSONObject(get(
+                    "$API/search/geocode/v6/forward?q=$locationQuery&limit=5&autocomplete=false&types=place,locality,neighborhood,district&language=$lang$prox$ctry&access_token=$t",
+                    8000, 9000
+                )).optJSONArray("features") ?: JSONArray()
+                (0 until locationFeatures.length()).mapNotNull { index ->
+                    feature(locationFeatures.optJSONObject(index) ?: return@mapNotNull null, locality)
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 emptyList()
