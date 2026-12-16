@@ -1400,3 +1400,65 @@ object OsmSearch {
         if (m.startsWith("HTTP 429") || m.startsWith("HTTP 403") || m.startsWith("HTTP 509")) restUntil = System.currentTimeMillis() + 10 * 60_000L
     }
 }
+
+
+/**
+ * Provider-independent interpretation of typed place searches.
+ * Keep search intent and locality parsing out of provider-specific clients.
+ */
+object PlaceSearchIntent {
+    private val brands = listOf(
+        listOf("バーガーキング", "burger king", "burgerking"),
+        listOf("マクドナルド", "マック", "mcdonald's", "mcdonald"),
+        listOf("スターバックス", "スタバ", "starbucks"),
+        listOf("ケンタッキー", "kentucky fried chicken", "kfc"),
+        listOf("くら寿司", "kura sushi", "kurasushi"),
+    )
+    private val categories = listOf(
+        listOf("映画館", "イオンシネマ", "aeon cinema", "シネマ", "cinema", "movie theater", "movie theatre"),
+        listOf("ハンバーガー", "ハンバーガ", "バーガ", "hamburger", "burger"),
+        listOf("カフェ", "喫茶店", "coffee shop", "cafe"),
+        listOf("レストラン", "飲食店", "restaurant"),
+        listOf("図書館", "library"),
+        listOf("ガソリンスタンド", "給油所", "petrol station", "gas station"),
+    )
+
+    private fun normalized(value: String): String = value.trim().lowercase().replace('　', ' ')
+
+    private fun matchedTokens(q: String): List<String> {
+        val text = normalized(q)
+        return (brands + categories).firstOrNull { group -> group.any { normalized(it) in text } }.orEmpty()
+    }
+
+    fun isPlacesIntentQuery(q: String): Boolean = matchedTokens(q).isNotEmpty()
+
+    fun isBrandQuery(q: String): Boolean =
+        brands.any { group -> group.any { normalized(it) in normalized(q) } }
+
+    fun brandTokens(q: String): List<String> =
+        brands.firstOrNull { group -> group.any { normalized(it) in normalized(q) } }.orEmpty()
+
+    fun subjectQuery(q: String): String {
+        val tokens = matchedTokens(q)
+        if (tokens.isEmpty()) return ""
+        return brands.firstOrNull { it == tokens }?.first
+            ?: categories.firstOrNull { it == tokens }?.first.orEmpty()
+    }
+
+    fun locationQuery(q: String): String {
+        val tokens = matchedTokens(q)
+        if (tokens.isEmpty()) return ""
+        var rest = q.trim().replace('　', ' ')
+        for (token in tokens.sortedByDescending { it.length }) {
+            rest = rest.replace(Regex(Regex.escape(token), RegexOption.IGNORE_CASE), " ")
+        }
+        return rest.replace(Regex("[,、\\s]+"), " ").trim()
+    }
+
+    fun matchesBrand(q: String, candidate: String): Boolean {
+        val tokens = brandTokens(q)
+        if (tokens.isEmpty()) return true
+        val value = normalized(candidate)
+        return tokens.any { normalized(it) in value }
+    }
+}
