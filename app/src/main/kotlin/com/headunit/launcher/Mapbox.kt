@@ -1086,6 +1086,39 @@ object MapboxRest {
         // mixing the geocoder and Photon here adds roads and unrelated locality labels, and can
         // push nearby branches below irrelevant results.
         if (poiOnly) {
+            // Everyday category searches (convenience stores, supermarkets, pharmacies, fuel and parking)
+            // are better served by Mapbox's nearby category endpoint than fuzzy text matches.
+            val categoryKind = PlaceSearchIntent.categoryKind(q)
+            if (categoryKind != null) {
+                val locality = PlaceSearchIntent.locationQuery(q)
+                val center = if (locality.isBlank()) near else try {
+                    val locationQuery = enc(locality)
+                    val locationFeatures = JSONObject(get(
+                        "$API/search/geocode/v6/forward?q=$locationQuery&limit=5&autocomplete=false&types=place,locality,neighborhood,district&language=$lang$prox$ctry&access_token=$t",
+                        8000, 9000
+                    )).optJSONArray("features") ?: JSONArray()
+                    val key = locality.lowercase().replace(Regex("[、,\\s]+"), "")
+                        .removeSuffix("市").removeSuffix("区").removeSuffix("町").removeSuffix("村")
+                    (0 until locationFeatures.length()).mapNotNull { index ->
+                        feature(locationFeatures.optJSONObject(index) ?: return@mapNotNull null, locality)
+                    }.filter { it.name.lowercase().replace(Regex("[、,\\s]+"), "")
+                        .removeSuffix("市").removeSuffix("区").removeSuffix("町").removeSuffix("村").contains(key) }
+                        .minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    null
+                }
+                if (stale()) return emptyList()
+                if (center != null) {
+                    val nearby = try { poiNearby(token, categoryKind, center, 25_000) } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        emptyList()
+                    }
+                    if (stale()) return emptyList()
+                    if (nearby.isNotEmpty()) return nearby.map { it.place }
+                        .sortedBy { Geo.dist(center, it.pos) }.distinctBy { "%.5f,%.5f".format(it.pos.lat, it.pos.lon) }.take(15)
+                }
+            }
             val poi = SearchJob(9000L) {
                 JSONObject(get("$API/search/searchbox/v1/forward?q=$qq&types=poi&limit=10&auto_complete=true&language=$lang$prox$ctry&access_token=$t", 8000, 9000)).optJSONArray("features")
             }
@@ -1231,7 +1264,10 @@ object MapboxRest {
     private fun categoryIds(kind: String): List<String> = when (kind) {
         "fuel" -> listOf("gas_station")
         "charging" -> listOf("charging_station", "ev_charging_station")
-        "parking" -> listOf("parking_lot", "parking")
+        "parking" -> listOf("parking", "parking_lot")
+        "convenience" -> listOf("convenience")
+        "supermarket" -> listOf("supermarket")
+        "drugstore" -> listOf("pharmacy")
         "food" -> listOf("restaurant", "food")
         "coffee" -> listOf("coffee", "cafe")
         "toilets" -> listOf("toilet", "public_toilet", "restroom")
