@@ -649,7 +649,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         // gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale.
         val stale = { gen >= 0 && gen != searchGen }
         if (hasMapbox) {
-            val mapbox = try { MapboxRest.geocode(mbToken, country, q, near, stale) }
+            val mapbox = try { MapboxRest.geocode(mbToken, country, q, near, stale, poiOnly = !forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) }
                 catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     emptyList()
@@ -662,7 +662,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
             // Mapbox's geocoder already combines business/POI, address and OpenStreetMap fallback results.
             // If it cannot answer at all, use the free OSM search rather than reintroducing TomTom's noisy results.
-            val result = if (mapbox.isNotEmpty()) mapbox else try {
+            val poiOnly = !forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)
+            val result = if (mapbox.isNotEmpty() || poiOnly) mapbox else try {
                 OsmSearch.geocode(country, q, near, typed)
             } catch (e: Exception) { emptyList() }
             if (stale()) return emptyList()
@@ -2858,7 +2859,9 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 val net = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, gen = gen) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                 if (gen != searchGen) return@launch
-                results = net ?: emptyList()
+                // Rank chain/brand POIs as one local list: explicit locality first, then nearest branch.
+                // Mapbox native order alone can place distant branches above nearby ones.
+                results = rankResults(q, near, net ?: emptyList(), emptyList())
                 if (results.isEmpty()) toast(if (net == null) L.t("Search failed: weak or no signal") else L.t("No matching places found."), 3500)
                 return@launch
             }
@@ -4187,7 +4190,13 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         map.setRoute(emptyList(), emptyList()); map.setDest(null); map.setTurnPulse(false); laneKey = null; map.setLanes(emptyList()); map.setLaneSign(null, emptyList()); laneSignFor = -1.0; map.setRouteShift(emptyList()); laneLatAt = null; laneShiftEnd = 0.0
         map.highlightDestination(null)
         stopSim()
-        tts?.stop(); try { clearVia() } catch (e: Exception) { }
+        // TextToSpeech.stop() can block inside the Android TTS binder lock (observed in an ANR
+        // while ending a route). Never call it on the UI thread: route state is cleared immediately,
+        // while the speech engine is stopped in the background.
+        tts?.let { speech ->
+            scope.launch(Dispatchers.IO) { try { speech.stop() } catch (_: Exception) { } }
+        }
+        try { clearVia() } catch (e: Exception) { }
         glideRoute = null; glideOnRoute = false
         // back to the zoom you use when not on a route
         zoomOffset = try { savedFreeZoom() } catch (e: Exception) { 0.0 }
