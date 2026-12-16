@@ -460,11 +460,10 @@ object TomTomRest {
         )
 
         fun request(type: String?, brand: String?, query: String, alternative: Boolean = false, expectedBrandName: String? = null, expectedPoiType: String? = null): List<Place> {
-            val radii = when {
-                center == null -> listOf(100000)
-                intent.locationQuery.isNotBlank() && target == null -> listOf(20000)
-                else -> listOf(20000, 50000, 100000)
-            }
+            // Keep expanding around the resolved locality (or the current map/GPS centre when
+            // its name could not be geocoded). A town with no branch should still find the nearest
+            // branch in a neighbouring town rather than stopping at an empty 20 km search.
+            val radii = if (center == null) listOf(100000) else listOf(20000, 50000, 100000)
             for (radius in radii) {
                 val body = JSONObject().put("query", query).put("maxResults", 30)
                 if (center != null) {
