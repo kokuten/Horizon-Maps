@@ -1413,6 +1413,10 @@ object PlaceSearchIntent {
         listOf("スターバックス", "スタバ", "starbucks"),
         listOf("ケンタッキー", "kentucky fried chicken", "kfc"),
         listOf("くら寿司", "kura sushi", "kurasushi"),
+        listOf("すき家", "sukiya"),
+        listOf("モスバーガー", "mos burger", "mosburger"),
+        listOf("吉野家", "よしのや", "yoshinoya"),
+        listOf("まっく", "マック"),
     )
     private val categories = listOf(
         listOf("映画館", "イオンシネマ", "aeon cinema", "シネマ", "cinema", "movie theater", "movie theatre"),
