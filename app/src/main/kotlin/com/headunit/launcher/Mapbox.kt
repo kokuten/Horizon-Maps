@@ -1073,7 +1073,7 @@ object MapboxRest {
      * fills in when there's still little. [country]: ISO code, blank = anywhere.
      */
     /** [stale]: true once a newer search has replaced this one (typing on), so it stops before asking for anything more. */
-    fun geocode(token: String, country: String, q: String, near: LL?, stale: () -> Boolean = { false }): List<Place> {
+    fun geocode(token: String, country: String, q: String, near: LL?, stale: () -> Boolean = { false }, poiOnly: Boolean = false): List<Place> {
         if (stale()) return emptyList()
         val t = enc(token)
         val qq = enc(q.trim())
@@ -1082,6 +1082,27 @@ object MapboxRest {
         val prox = if (near != null) String.format(java.util.Locale.US, "&proximity=%.5f,%.5f", near.lon, near.lat) else ""
         val ctry = if (cc.isNotEmpty()) "&country=$cc" else ""
         val ukish = cc.isEmpty() || cc == "gb"
+        // A chain / brand query is a place search, not an address search. Keep it POI-only:
+        // mixing the geocoder and Photon here adds roads and unrelated locality labels, and can
+        // push nearby branches below irrelevant results.
+        if (poiOnly) {
+            val poi = SearchJob(9000L) {
+                JSONObject(get("$API/search/searchbox/v1/forward?q=$qq&types=poi&limit=10&auto_complete=true&language=$lang$prox$ctry&access_token=$t", 8000, 9000)).optJSONArray("features")
+            }
+            val arr = poi.join(stale)
+            if (stale()) return emptyList()
+            lastError = poi.error?.message?.takeIf { arr == null }
+            val out = ArrayList<Place>()
+            val fs = arr ?: return out
+            for (i in 0 until fs.length()) {
+                val item = fs.optJSONObject(i) ?: continue
+                if (item.optJSONObject("properties")?.optString("feature_type") != "poi") continue
+                val place = feature(item, q) ?: continue
+                if (out.none { (it.name.equals(place.name, true) && Geo.dist(it.pos, place.pos) < 100.0) ||
+                        Geo.dist(it.pos, place.pos) < 15.0 || it.sameAddress(place) }) out += place
+            }
+            return out
+        }
         val box = SearchJob(9000L) {
             JSONObject(get("$API/search/searchbox/v1/forward?q=$qq&limit=10&auto_complete=true&language=$lang$prox$ctry&access_token=$t", 8000, 9000)).optJSONArray("features")
         }
