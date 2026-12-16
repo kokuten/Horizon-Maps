@@ -1142,9 +1142,12 @@ object MapboxRest {
                 emptyList()
             }
             if (stale()) return emptyList()
-            val localityKey = locality.lowercase().replace(Regex("[市区町村、,\\s]+"), "")
+            fun normalizeLocality(value: String): String = value.lowercase()
+                .replace(Regex("[、,\\s]+"), "")
+                .removeSuffix("市").removeSuffix("区").removeSuffix("町").removeSuffix("村")
+            val localityKey = normalizeLocality(locality)
             val center = localityPlaces
-                .filter { (it.name + it.sub).lowercase().replace(Regex("[市区町村、,\\s]+"), "").contains(localityKey) }
+                .filter { normalizeLocality(it.name + it.sub).contains(localityKey) }
                 .minByOrNull { if (near != null) Geo.dist(near, it.pos) else 0.0 }?.pos
                 ?: return out
             val nearby = try { chain(token, subject, center) } catch (e: Exception) {
