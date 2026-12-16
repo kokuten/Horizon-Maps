@@ -649,7 +649,8 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         // gen -1: a search that isn't replaced by typing, a voice command or a route to a named place, so it's never stale.
         val stale = { gen >= 0 && gen != searchGen }
         if (hasMapbox) {
-            val mapbox = try { MapboxRest.geocode(mbToken, country, q, near, stale, poiOnly = !forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) }
+            val poiOnly = !forceAddressSearch && PlaceSearchIntent.isPlacesIntentQuery(q)
+            val mapbox = try { MapboxRest.geocode(mbToken, country, q, near, stale, poiOnly = poiOnly) }
                 catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     emptyList()
@@ -662,12 +663,16 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
             // Mapbox's geocoder already combines business/POI, address and OpenStreetMap fallback results.
             // If it cannot answer at all, use the free OSM search rather than reintroducing TomTom's noisy results.
-            val poiOnly = !forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)
             val result = if (mapbox.isNotEmpty() || poiOnly) mapbox else try {
                 OsmSearch.geocode(country, q, near, typed)
             } catch (e: Exception) { emptyList() }
             if (stale()) return emptyList()
-            logPoiSearchOrigins(q, mapbox, result, if (mapbox.isNotEmpty()) "Mapbox only" else "OpenStreetMap fallback")
+            val mode = when {
+                mapbox.isNotEmpty() -> "Mapbox only"
+                poiOnly -> "Mapbox POI only (no OSM fallback)"
+                else -> "OpenStreetMap fallback"
+            }
+            logPoiSearchOrigins(q, mapbox, result, mode)
             return result
         }
         val result = try { OsmSearch.geocode(country, q, near, typed) } catch (e: Exception) { emptyList() }
@@ -2799,7 +2804,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         // Structured POI searches combine two providers with different native ranking. Rank the
         // merged set as one list: an explicit town match first, then distance from the search centre.
         // This prevents TomTom's English entries from forming a block ahead of nearer Mapbox Japanese entries.
-        if (TomTomRest.isPlacesIntentQuery(q)) {
+        if (PlaceSearchIntent.isPlacesIntentQuery(q)) {
             // Merge duplicate POIs across providers as well as within one provider. Some map
             // catalogues return a generic chain name and a branch-specific name at the same
             // address/point; keep the more informative branch name.
@@ -2824,7 +2829,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 if (duplicate < 0) unique += candidate
                 else if (detailScore(p) > detailScore(unique[duplicate].first)) unique[duplicate] = candidate
             }
-            val locality = TomTomRest.placesLocationQuery(q).replace(Regex("[,、\\s]+"), "").lowercase()
+            val locality = PlaceSearchIntent.locationQuery(q).replace(Regex("[,、\\s]+"), "").lowercase()
             val sorted = unique.sortedWith(
                 compareBy<Pair<Place, Int>> {
                     if (locality.isNotBlank() && (it.first.name + it.first.sub).replace(Regex("[,、\\s]+"), "").lowercase().contains(locality)) 0 else 1
@@ -2879,7 +2884,7 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
             }
             // Structured POI/brand searches must stay POI-only: merging offline town names or widening
             // to a worldwide fuzzy geocoder pollutes results such as "cinema Kuwana" with Kuwana itself.
-            if (!forceAddressSearch && TomTomRest.isPlacesIntentQuery(q)) {
+            if (!forceAddressSearch && PlaceSearchIntent.isPlacesIntentQuery(q)) {
                 val net = try { withContext(Dispatchers.IO) { netGeocode(countryCode(), q, near, gen = gen) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                 if (gen != searchGen) return@launch
