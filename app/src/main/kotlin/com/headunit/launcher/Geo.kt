@@ -1424,6 +1424,10 @@ object PlaceSearchIntent {
         listOf("レストラン", "飲食店", "restaurant"),
         listOf("図書館", "library"),
         listOf("ガソリンスタンド", "給油所", "petrol station", "gas station"),
+        listOf("コンビニ", "コンビニエンスストア", "convenience store", "convenience stores"),
+        listOf("スーパー", "スーパーマーケット", "supermarket", "grocery store"),
+        listOf("ドラッグストア", "薬局", "pharmacy", "drugstore"),
+        listOf("駐車場", "コインパーキング", "パーキング", "parking lot", "car park"),
     )
 
     private fun normalized(value: String): String = value.trim().lowercase().replace('　', ' ')
@@ -1458,10 +1462,26 @@ object PlaceSearchIntent {
         return rest.replace(Regex("[,、\\s]+"), " ").trim()
     }
 
+    fun categoryKind(q: String): String? = when (categories.indexOf(matchedTokens(q))) {
+        5 -> "fuel"
+        6 -> "convenience"
+        7 -> "supermarket"
+        8 -> "drugstore"
+        9 -> "parking"
+        else -> null
+    }
+
     fun matchesBrand(q: String, candidate: String): Boolean {
         val tokens = brandTokens(q)
         if (tokens.isEmpty()) return true
         val value = normalized(candidate)
-        return tokens.any { normalized(it) in value }
+        return tokens.any { token ->
+            val t = normalized(token)
+            // "マック" is also the beginning of "マックスバリュ". Treat the short colloquial
+            // spelling as a whole word; the canonical マクドナルド / McDonald's aliases still match.
+            if (t == "マック" || t == "まっく")
+                Regex("(^|[\\s、,・])" + Regex.escape(t) + "($|[\\s、,・])").containsMatchIn(value)
+            else t in value
+        }
     }
 }
