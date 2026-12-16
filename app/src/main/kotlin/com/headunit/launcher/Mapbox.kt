@@ -1094,12 +1094,27 @@ object MapboxRest {
             lastError = poi.error?.message?.takeIf { arr == null }
             val out = ArrayList<Place>()
             val fs = arr ?: return out
+            fun normalizedAddress(p: Place): String = p.sub.lowercase()
+                .replace(Regex("[\\\\s、,，・.-]+"), "")
+                .filter { it.isLetterOrDigit() }
+            fun detailScore(p: Place): Int {
+                val n = p.name.trim()
+                val branchWords = listOf("店", "支店", "アンク", "モール", "駅前", "店内")
+                return n.length + if (branchWords.any { n.contains(it) }) 30 else 0
+            }
             for (i in 0 until fs.length()) {
                 val item = fs.optJSONObject(i) ?: continue
                 if (item.optJSONObject("properties")?.optString("feature_type") != "poi") continue
                 val place = feature(item, q) ?: continue
-                if (out.none { (it.name.equals(place.name, true) && Geo.dist(it.pos, place.pos) < 100.0) ||
-                        Geo.dist(it.pos, place.pos) < 15.0 || it.sameAddress(place) }) out += place
+                val address = normalizedAddress(place)
+                val duplicate = out.indexOfFirst { old ->
+                    val oldAddress = normalizedAddress(old)
+                    (it@old.name.equals(place.name, true) && Geo.dist(old.pos, place.pos) < 100.0) ||
+                        Geo.dist(old.pos, place.pos) < 15.0 ||
+                        (address.length >= 8 && address == oldAddress && Geo.dist(old.pos, place.pos) < 250.0)
+                }
+                if (duplicate < 0) out += place
+                else if (detailScore(place) > detailScore(out[duplicate])) out[duplicate] = place
             }
             return out
         }
