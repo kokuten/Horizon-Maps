@@ -2800,8 +2800,32 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         // merged set as one list: an explicit town match first, then distance from the search centre.
         // This prevents TomTom's English entries from forming a block ahead of nearer Mapbox Japanese entries.
         if (TomTomRest.isPlacesIntentQuery(q)) {
+            // Merge duplicate POIs across providers as well as within one provider. Some map
+            // catalogues return a generic chain name and a branch-specific name at the same
+            // address/point; keep the more informative branch name.
+            fun addressKey(p: Place) = p.sub.lowercase()
+                .replace(Regex("[\\s、,，・.-]+"), "")
+                .filter { it.isLetterOrDigit() }
+            fun detailScore(p: Place): Int {
+                val n = p.name.trim()
+                val branchWords = listOf("店", "支店", "アンク", "モール", "駅前", "店内")
+                return n.length + if (branchWords.any { n.contains(it) }) 30 else 0
+            }
+            val unique = ArrayList<Pair<Place, Int>>()
+            for (candidate in all) {
+                val p = candidate.first
+                val address = addressKey(p)
+                val duplicate = unique.indexOfFirst { old ->
+                    val oldAddress = addressKey(old.first)
+                    (old.first.name.equals(p.name, true) && Geo.dist(old.first.pos, p.pos) < 100.0) ||
+                        Geo.dist(old.first.pos, p.pos) < 15.0 ||
+                        (address.length >= 8 && address == oldAddress && Geo.dist(old.first.pos, p.pos) < 250.0)
+                }
+                if (duplicate < 0) unique += candidate
+                else if (detailScore(p) > detailScore(unique[duplicate].first)) unique[duplicate] = candidate
+            }
             val locality = TomTomRest.placesLocationQuery(q).replace(Regex("[,、\\s]+"), "").lowercase()
-            val sorted = all.sortedWith(
+            val sorted = unique.sortedWith(
                 compareBy<Pair<Place, Int>> {
                     if (locality.isNotBlank() && (it.first.name + it.first.sub).replace(Regex("[,、\\s]+"), "").lowercase().contains(locality)) 0 else 1
                 }.thenBy { d(it.first) }.thenBy { it.second }
