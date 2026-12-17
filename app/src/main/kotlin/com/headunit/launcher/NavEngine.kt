@@ -3918,8 +3918,17 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
                 Clock.hm(System.currentTimeMillis() + (r.time.coerceAtLeast(0.0) * 1000.0).toLong())
             }
             if (!arrivalTime.isNullOrBlank()) {
+                // Keep the clock display as HH:mm, but give Japanese TTS a natural spoken time.
+                val spokenArrivalTime = if (L.locale.language == "ja") {
+                    val parts = arrivalTime.split(":")
+                    val hour = parts.getOrNull(0)?.toIntOrNull()
+                    val minute = parts.getOrNull(1)?.toIntOrNull()
+                    if (hour != null && minute != null && hour in 0..23 && minute in 0..59)
+                        "${hour}時${minute}分"
+                    else arrivalTime
+                } else arrivalTime
                 val line = if (L.locale.language == "ja")
-                    "目的地は${startDestination.name}です。到着予定時刻は${arrivalTime}です。"
+                    "目的地は${startDestination.name}です。到着予定時刻は${spokenArrivalTime}です。"
                 else L.t("Destination {0}. Estimated arrival {1}.", startDestination.name, arrivalTime)
                 scope.launch {
                     var waited = 0
