@@ -3909,6 +3909,26 @@ class NavEngine(private val ctx: Context, val prefs: Prefs, val map: MapBinding)
         lastFasterCheck = System.currentTimeMillis(); faster = null; lastTrafficAt = 0L
         dest?.let { d -> prefs.put(PreferenceKeys.RESUME, org.json.JSONObject().put("n", d.name).put("s", d.sub).put("la", d.pos.lat).put("lo", d.pos.lon).put("t", System.currentTimeMillis()).toString()) }
         following = true
+        // One spoken summary when this route actually starts. Reroutes do not pass through beginNavigation().
+        // Wait briefly for Android's TTS engine to finish initialising; alerts-only and mute modes stay silent.
+        val startDestination = dest
+        val startRoute = route
+        if (soundMode == 0 && startDestination != null) {
+            val arrivalTime = eta?.arrive ?: startRoute?.let { r ->
+                Clock.hm(System.currentTimeMillis() + (r.time.coerceAtLeast(0.0) * 1000.0).toLong())
+            }
+            if (!arrivalTime.isNullOrBlank()) {
+                val line = if (L.locale.language == "ja")
+                    "目的地は${startDestination.name}です。到着予定時刻は${arrivalTime}です。"
+                else L.t("Destination {0}. Estimated arrival {1}.", startDestination.name, arrivalTime)
+                scope.launch {
+                    var waited = 0
+                    while (!ttsReady && waited < 40) { delay(100); waited++ }
+                    if (ttsReady && soundMode == 0 && route === startRoute && dest === startDestination && !previewing)
+                        speak(line)
+                }
+            }
+        }
         // Settings > Offline maps > Save every route's map: the Mapbox map along this route, kept for when signal drops
         try { route?.let { r -> MapboxOffline.autoSaveRoute(ctx, prefs, offlineRouteName(), r.pts, onWifi()) } } catch (e: Throwable) { }
         routeWx.firstOrNull { it.code in 51..67 || it.code in 80..82 || it.code in 95..99 || it.code in 71..77 || it.code in 85..86 || it.rain >= 70 }?.let {
